@@ -1,0 +1,6 @@
+build/
+*.rom
+*.zip
+__pycache__/
+*.adf
+*.hdf
