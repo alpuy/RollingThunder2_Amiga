@@ -42,8 +42,19 @@ en los 4 canales de Paula leyendo las muestras de fast RAM. Los efectos quitan u
 - Las 8 fases arrancan, se dibujan con el motor nativo y terminan: en el banco se ha visto el final de cada una, el paso a la
   siguiente, los jefes y el final del juego con los créditos. Es con ayudas (vida infinita, arranque cerca de la salida; en la 7 y
   en parte de las otras, sin enemigos vivos): nadie ha jugado una partida entera de principio a fin.
-- A 14 MHz con fast RAM (FS-UAE): 8-30 cuadros/s con el juego a velocidad normal o casi. Más lento: el camión de la fase 1, las
-  peleas con muchos enemigos y la cámara subiendo o bajando (4-6 cuadros/s; el juego baja a ratos al 60-90 %).
+- Velocidad en FS-UAE con fast RAM, 9 lecturas por fase andando y disparando. "Dibujados" son los cuadros que se ven por segundo
+  (el arcade: 60); la lógica va aparte, porque el motor se salta dibujos para no frenar el juego:
+
+  | CPU | Dibujados/s, media (mín-máx) | Pasos de lógica/s, media (mín) |
+  |---|---|---|
+  | 68020 a 14 MHz | 12 (3-39) | 56 (24) |
+  | 68030 a ~30 MHz | 28 (7-59) | 59 (47) |
+
+  Lo más lento en el 030: fases 4 (13 de media) y 7 (16). FS-UAE no modela la caché de datos del 030.
+  Opciones: `tools/play.sh KICK SALIDA --uae_cpu_model=68030 --uae_cpu_multiplier=0 --uae_cpu_frequency=27000000` (el emulador
+  redondea: medido con un bucle de registros, son 30,7 MHz).
+- La fast RAM tiene que estar en $200000-$9FFFFF (Zorro II). Las tarjetas 68030 suelen poner la suya en otra dirección: con ellas
+  el cargador avisa y no arranca.
 - Música y efectos: todos convertidos. Comprobados en FS-UAE solo los del principio de la fase 1.
 - Pruebas: `tools/bench.sh` (banco en PC con Musashi), `tools/play.sh` (FS-UAE), `make DEF=-DMETER` + `tools/meter.py` (velocidad).
 - Fases sueltas: `make disk DEF="-DSTAGE=4 -DCHECKP=1"` arranca en la fase 5, segundo punto de control (`STAGE` 0-7); borrar antes

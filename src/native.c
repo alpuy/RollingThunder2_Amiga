@@ -476,9 +476,9 @@ static void new_bands(u8 pf){ s16 n=shift[pf],i; for(i=n>0?BANDS-n:0;i<(n>0?BAND
 
 /* ---------- copper ---------- */
 static u16 *cop_bg[2][BANDS][2],*cop_mod[2],*cop_col[2][BANDS*2+1][2],*cop_scr[2],*cop_ptr[2],*cop_spr[2];
-#ifdef METER                                                           /* border shows 14 bits: frames drawn, game steps per 60 ticks */
+#ifdef METER                                                           /* border shows 14 bits: frames drawn, game steps per second */
 static u16 *cop_dbg[2][BANDS]; extern volatile u32 ticks; u16 m_steps; static u16 m_drawn,m_val; static u32 m_t;
-static void meter(u8 b){ u16 i; m_drawn++; if(ticks-m_t>=60){ m_val=m_drawn<<7|m_steps; m_drawn=m_steps=0; m_t=ticks; } for(i=0;i<BANDS;i++)*cop_dbg[b][i]=m_val>>(13-i)&1?0xfff:0x00f; }
+static void meter(u8 b){ u16 i; m_drawn++; { u16 el=ticks-m_t; if(el>=60){ m_val=(m_drawn*60+el/2)/el<<7|(m_steps*60+el/2)/el; m_drawn=m_steps=0; m_t+=el; } } for(i=0;i<BANDS;i++)*cop_dbg[b][i]=m_val>>(13-i)&1?0xfff:0x00f; }
 #else
 #define meter(b)
 #endif
