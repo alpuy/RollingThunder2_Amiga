@@ -17,7 +17,7 @@ class Patcher:
             if b not in s.done and i.mnemonic[0] in 'bdj' and not i.mnemonic.startswith(('btst','bset','bclr','bchg','div')):
                 t=re.findall(r'\$([0-9a-f]+)(?:\.l|\(pc\))?$',i.op_str);assert not(t and a<int(t[0],16)<a+len(old)//2),(hex(a),hex(b))
         old=bytes.fromhex(old);new=bytes.fromhex(new);assert len(old)==len(new),hex(a)
-        assert s.d[a:a+len(old)]==old,(hex(a),s.d[a:a+len(old)].hex());s.d[a:a+len(new)]=new;s.done.add(a)
+        assert s.d[a:a+len(old)]==old,(hex(a),s.d[a:a+len(old)].hex());s.d[a:a+len(new)]=new;s.done.add(a);s.rel-=set(range(a-1,a+len(new)))
         if new[:2] in(b'\x4e\xb9',b'\x4e\xf9'):s.rel.add(a+2)                       # call or jump into the engine
     def long(s,a,v):
         s.d[a:a+4]=v.to_bytes(4,'big')
@@ -62,6 +62,7 @@ def hw(v,i,imm,is_dst):
     if 0xc80000<=v<0xca0000:return v-0xc80000+0x4d0000
     if 0xcc0000<=v<0xcc0010:return v-0xcc0000+0x4f0000
     if imm:return None
+    if 0x1c0000<=v<0x200000 and not v&0x1fff:return 0x4f1040+(v-0x1c0000>>12)   # interrupt controller, watchdog: chip RAM with pictures here
     if v==0xd00006:return 0xdff006                # random source -> beam position
     if v==0xd00004:return 0x4f1020 if is_dst and not i.op_str.startswith('$d00004') else 0x4f1010
     if 0xd00000<=v<0xd00010:return v-0xd00000+0x4f1000
@@ -79,6 +80,7 @@ def patch_master(d,hooks):
     p.put(0x4258,'4a7900100002',j('4ef9','hook_frame'))                 # wait for vblank -> engine
     p.put(0x72d2,'4a7900409002',j('4eb9','hook_slave'))                 # wait for slave map loader
     p.put(0x4812,'43f9004d0000',j('4eb9','hook_roz'))                   # ROZ map changes
+    assert p.L(0x4638)==0x1e6000;p.long(0x4638,0x4f1066)                 # watchdog in a piece the trace does not reach
     p.ptr(*range(0x400,0x430,8),*range(0x6070,0x607c,4))
     for a in(0x1dbc,0x1dd4,0x1de8):p.ptr(a,a+4,a+8)
     p.lists((0x2c60,0x2cb0),(0x2ee2,0x2f72),(0x3306,0x33f2),(0x343e,0x34c4),(0x10af8,0x10b88))
@@ -103,7 +105,7 @@ def patch_slave(d,hooks):
         a=p.L(h)-SROM+2;assert 0x400<p.L(a)<0x20000;p.long(a,p.L(a)+SROM)
     p.ptr(*range(0x7c8,0x7d8,4),*(a for a in range(0x13f8,0x15d4,8) if p.L(a) in(0x440000,0x448000)));p.lists((0x15e4,0x1870));p.unreached((0xdb0,0x13c0),(0x152d0,0x16400))
     p.put(0x6e6,'51cfffe6','51cfffec')                                  # its loop goes on after the hook
-    p.put(0x6cc,'7e0233c0001e6000','4ef9%08x4e71'%hooks['hook_pal'])   # palette upload
+    p.put(0x6cc,'7e0233c0004f1066','4ef9%08x4e71'%hooks['hook_pal'])   # palette upload
     p.put(0x1206,'44413441346a1212','4ef9%08x4e71'%hooks['hook_sndcmd'])   # table read through a low ROM address
     p.put(0xdfe,'21c01000','4e714e71')                                  # stray write to ROM
     p.put(0x47a,'46fc2300','4e754e71')                                  # init returns

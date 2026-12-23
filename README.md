@@ -3,7 +3,9 @@
 Port que ejecuta el código 68000 original del arcade y sustituye vídeo, controles y temporización por rutinas de Amiga.
 No incluye la ROM del juego ni el Kickstart: hay que aportarlos.
 
-**Requisitos:** A1200 (AGA) con 2 MB de chip y 8 MB de fast en `$200000-$9FFFFF`, Kickstart 3.x. El sistema solo puede ocupar los primeros 1,25 MB de fast (`$200000-$33FFFF`).
+**Requisitos:** A1200 (AGA) con 2 MB de chip y 8 MB de fast seguidos, en cualquier dirección (Zorro II, Zorro III o tarjeta
+aceleradora), Kickstart 3.x. De esos 8 MB, 6,75 tienen que estar libres. CPU 68020 o 68030; no hace falta MMU ni se usa. 68040 sin probar;
+68060 no (el juego usa `movep`).
 
 ## Compilar
 
@@ -20,11 +22,19 @@ binutils/gcc `m68k-linux-gnu`, Python 3 con `capstone` y `numpy`). En FS-UAE: `a
 
 Joystick en el puerto 2 (segundo jugador en el 1) o teclado: cursores, Ctrl/Z disparo, Alt/X salto, 5 moneda, 1/2 inicio.
 
+## Cargador
+
+`src/loader.asm` busca los 8 MB en la lista de memoria del sistema, carga ahí los ficheros y suma la distancia a `$200000` a cada
+dirección de `reloc.bin`. Esa lista la hace `tools/build.py`: las del motor salen del enlazador (todo lo que usa el símbolo `FB`) y las
+del juego, de sus instrucciones y tablas. Para probarla, `FBASE=40080000` en el banco pone la RAM en esa dirección y avisa
+(`OLD ADDRESS`) de cualquier acceso a la antigua.
+
 ## Dibujado
 
 - `src/native.c`, fases: doble playfield de 4+4 planos con scroll por hardware; el copper da 15+15 colores a cada banda
   de 16 líneas; personajes con 4 parejas de sprites de 64 píxeles; marcador, objetos con zoom y camión con el blitter.
-  Las capas con otra velocidad de scroll y la capa fija del fondo se funden con el blitter en el playfield trasero. Los blits
+  Las capas con otra velocidad de scroll y la capa fija del fondo se funden con el blitter en el playfield trasero, trayendo
+  en cada trozo solo las capas que se ven (`merge_back`; `make DEF=-DCHECK` lo compara en el banco con el método simple). Los blits
   van en una cola por interrupción (`blit`, y `int3` en `src/start.S`), así la CPU sigue trabajando mientras tanto.
   Al subir o bajar, el blitter desplaza lo dibujado en bandas de 16 líneas, cada banda se lleva su paleta (`SL`, `move_bands`) y
   solo se dibujan las filas nuevas; al parar, la posición se ajusta a la línea exacta.
@@ -47,17 +57,17 @@ en los 4 canales de Paula leyendo las muestras de fast RAM. Los efectos quitan u
 
   | CPU | Dibujados/s, media (mín-máx) | Pasos de lógica/s, media (mín) |
   |---|---|---|
-  | 68020 a 14 MHz | 12 (3-39) | 56 (24) |
-  | 68030 a ~30 MHz | 28 (7-59) | 59 (47) |
+  | 68020 a 14 MHz | 15 (3-54) | 56 (30) |
+  | 68030 a ~30 MHz | 36 (6-60) | 59 (49) |
 
-  Lo más lento en el 030: fases 4 (13 de media) y 7 (16). FS-UAE no modela la caché de datos del 030.
+  En el 030, lo más lento es la fase 2 (19 de media) y lo más rápido, la 8 (54). FS-UAE no modela la caché de datos del 030.
   Opciones: `tools/play.sh KICK SALIDA --uae_cpu_model=68030 --uae_cpu_multiplier=0 --uae_cpu_frequency=27000000` (el emulador
   redondea: medido con un bucle de registros, son 30,7 MHz).
-- La fast RAM tiene que estar en $200000-$9FFFFF (Zorro II). Las tarjetas 68030 suelen poner la suya en otra dirección: con ellas
-  el cargador avisa y no arranca.
+- El cargador se ha probado en FS-UAE con la fast RAM en `$200000`, `$08000000` y `$40000000`, no en una tarjeta real.
 - Música y efectos: todos convertidos. Comprobados en FS-UAE solo los del principio de la fase 1.
 - Pruebas: `tools/bench.sh` (banco en PC con Musashi), `tools/play.sh` (FS-UAE), `make DEF=-DMETER` + `tools/meter.py` (velocidad).
 - Fases sueltas: `make disk DEF="-DSTAGE=4 -DCHECKP=1"` arranca en la fase 5, segundo punto de control (`STAGE` 0-7); borrar antes
   `build/engine.elf`. En el banco, `tools/stages.sh SALIDA CUADROS PASO "fase:punto ..."`; `THEN=236000` mide como a 14 MHz.
 - Ayudas del banco (variables de entorno, en `harness/harness.c`): `GOD=1`, `XPOS`/`YPOS` (punto de arranque; altura = suelo + 32),
-  `RNDKEYS=semilla` con `TARGET=x` (piloto aleatorio), `CLEARAT=cuadro` y `EXITY=y` (dar la salida por despejada).
+  `RNDKEYS=semilla` con `TARGET=x` (piloto aleatorio), `CLEARAT=cuadro` y `EXITY=y` (dar la salida por despejada),
+  `PTRLOG=fichero` (punteros que lee el juego), `RAMDUMP=2` (volcado de toda la memoria).

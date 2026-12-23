@@ -39,7 +39,7 @@ typedef struct { u16 off,w,h; } Rect;                                 /* off: by
 #define dmg ((Rect(*)[400])F(0x9f8000))
  static u16 ndmg[2]; static u8 dmgfull[2];
 static u8 native; static u8 pfl[3][4],npfl[3]; static s16 psx[3];     /* layers of each playfield, bottom first; 2 = far part of the back one */
-static u8 three,sky,newset; static u16 compver; static u8 rowstate[3][28]; static u16 skyshadow[28*36];
+static u8 three,sky,newset; static u16 skyshadow[28*36];
 static u32 lastrgb[2][BANDS*2+1][16]; static u8 paltodo[2];
 static u16 hwver; static u16 nframe;
 static u8 qver[BANDS*2+1],fine[3];                                    /* fine: lines the first map row is cut */
@@ -115,6 +115,13 @@ static void tile_planes(u16 q,u16 code,u16 bank,u32 *out,u8 cls){      /* put a 
 }
 static u32 cmask[2];
 #define QST(pf,r,c) ((u8*)F(0x9a5800))[((u16)(pf)*29+(r))*28+((c)>>2)]    /* what 4 cells hold: 1 nothing, 2 mask all set, 0 anything */
+/* the same for 16 pixels at a time, bits: 1 nothing, 2 mask all set; for the middle and far layers when they are merged */
+#define pst ((u8(*)[29][64])F(0x9a6400))
+#define CHANGED 0x0fffffff
+static u32 cdirty[2]={CHANGED,CHANGED};                               /* text rows each merged picture has to do again */
+static void row_changed(u8 pf,u16 r){ u32 m=r<28?1L<<r:0; if(fine[pf]&&r)m|=1L<<(r-1); cdirty[0]|=m; cdirty[1]|=m; }
+static inline u8 mask_state(u32 *a,u32 *b){ u32 z=a[0]&a[1]&b[0]&b[1]; if(z==0xffffffff)return 2; return (a[0]|a[1]|b[0]|b[1])==0; }
+static void pst_clear(u8 pf){ u32 *q=(u32*)pst[pf],v=npfl[pf]?0:0x01010101; u16 n=29*16; while(n--)*q++=v; }
 static u8 full[3],vmove,moved0; static s16 objdy;                           /* redraw the whole window; lines the objects are off by */
 static const u32 no_tile[8]={0,0,0,0,0,0,0,0};
 static u32 *cell_rows(u8 pf,u16 c,u16 my,u16 q,u16 q2,u16 cut,u8 msk,u32 *b){                     /* one map cell, all layers, 8 rows */
@@ -140,12 +147,13 @@ static __attribute__((noinline)) void draw_cells(u8 pf,u16 c,u16 r,u16 my,u16 n)
 #ifdef DBG
   dbg[pf]++;
 #endif
-  if(pf)compver++;
   q=SL[pf?BANDS+q:q]; q2=SL[pf?BANDS+q2:q2];
   if(fine[pf]){ if(r<28)QST(pf,r,c)=0; if(r)QST(pf,r-1,c)=0; ost=0; } else if(n!=4){ QST(pf,r,c)=0; ost=0; }
   held=b; for(i=0;i<n;i++){ nheld=i; b[i]=cell_rows(pf,(c+i)&63,my,q,q2,cut,msk,buf[i])+y0; if(msk){ ma[i][0]=cmask[0]; ma[i][1]=cmask[1]; } } nheld=0;
+  if(msk)for(i=0;i<n;i+=2)pst[pf][r][(c+i)>>1]=mask_state(ma[i],ma[i+1]);
   if(n==4&&!fine[pf]){ if(b[0]==no_tile&&b[1]==no_tile&&b[2]==no_tile&&b[3]==no_tile){ if(ost==1)return; nst=1; }
     else if(msk&&!((ma[0][0]&ma[0][1]&ma[1][0]&ma[1][1]&ma[2][0]&ma[2][1]&ma[3][0]&ma[3][1])+1))nst=2; QST(pf,r,c)=nst; }
+  if(pf)row_changed(pf,r);
   { s16 yy; u32 off=(u32)(u16)(top+y0)*LINE+c; u8 *d=(u8*)(pf==2?FARP:pf?backp:CLEAN)+off;
     if(n==4)put_cells(b,d,y1-y0,RB);
     else { u32 *vp=b[0],*wp=b[1]; for(yy=y0;yy<y1;yy++,d+=LINE){ u32 v=*vp++,w=*wp++; *(u16*)(d+RB*3)=(u16)(v<<8)|(u8)w; w>>=8; *(u16*)(d+RB*2)=(u16)(v&0xff00)|(u8)w; v>>=8; w>>=8; *(u16*)(d+RB)=(u16)(v&0xff00)|(u8)w; v>>=8; w>>=8; *(u16*)d=(u16)(v&0xff00)|(u8)w; } }
@@ -158,7 +166,7 @@ static __attribute__((noinline)) void draw_cells(u8 pf,u16 c,u16 r,u16 my,u16 n)
 static __attribute__((noinline)) void draw_row(u8 pf,u16 c,u16 n,u16 r,u16 my){
   u16 *map[4]; u32 key[4],buf[4][8],ma[4][2],*b[4]; u16 mix[4]; s16 i,nl=npfl[pf]; u16 k,q=SL[(pf?BANDS:0)+(r>>1)]; u8 *cls=CLS,*st=&QST(pf,r,c),msk=(pf==1&&three)||(pf==2&&sky);
   u8 *d=(u8*)(pf==2?FARP:pf?backp:CLEAN)+(u32)r*8*LINE+c; u32 moff=(pf==1?MIDM:FARM)-(pf==2?FARP:pf?backp:CLEAN);
-  if(pf)compver++; held=b;
+  held=b; if(pf)row_changed(pf,r);
   for(i=0;i<nl;i++){ u16 l=pfl[pf][i],bk=TCTL[24+l]&7; map[i]=VRAM+((u32)l<<12)+my*64; key[i]=(u32)qver[q]<<24|(u32)q<<19|(u32)bk<<16; mix[i]=q<<7^bk<<4; }
   for(;n;n--,c+=4,d+=4,st++){ u16 blank=0,solid=0;
     for(k=0;k<4;k++){ u16 x=(c+k)&63; u32 *t=0; nheld=k;
@@ -168,7 +176,8 @@ static __attribute__((noinline)) void draw_row(u8 pf,u16 c,u16 n,u16 r,u16 my){
         break; }
       if(!t){ t=(u32*)no_tile; blank++; ma[k][0]=ma[k][1]=0; }
       b[k]=t; }
-    nheld=0; if(blank==4&&*st==1)continue;
+    nheld=0; if(msk){ u8 *z=pst[pf][r]+(c>>1); if(blank==4)z[0]=z[1]=1; else if(solid==4)z[0]=z[1]=2; else { z[0]=mask_state(ma[0],ma[1]); z[1]=mask_state(ma[2],ma[3]); } }
+    if(blank==4&&*st==1)continue;
     put_cells(b,d,8,RB);
     if(msk){ u8 *e=d+moff; if(solid==4){ if(*st!=2){ u32 *w=(u32*)e; for(k=8;k;k--,w+=LINE/4)w[0]=w[RB/4]=w[RB/2]=w[RB*3/4]=0xffffffff; } }
       else for(k=0;k<8;k++,e+=LINE){ u8 *m=(u8*)ma+k; u32 w=(u32)(u16)(m[0]<<8|m[8])<<16|(u16)(m[16]<<8|m[24]); *(u32*)e=*(u32*)(e+RB)=*(u32*)(e+RB*2)=*(u32*)(e+RB*3)=w; } }
@@ -179,24 +188,20 @@ static void damage(u8 b,u32 off,u16 w,u16 h){ Rect *r; if(ndmg[b]>=400){dmgfull[
 extern u32 first_diff(u32 *a,u32 *b,u32 n);
 static u16 ypos[3];                                                   /* map line shown at the top */
 static u16 map_row(u8 pf){ return ypos[pf]>>3; }
-static u8 row_kind(u8 pf,u16 my){                                     /* 0 nothing, 1 mixed, 2 hides what is behind */
-  u16 c; s16 i; u8 any=0,all=1; for(c=0;c<64;c++){ u8 a=0; for(i=0;i<npfl[pf];i++){ u8 k=CLS[VRAM[((u32)pfl[pf][i]<<12)+my*64+c]]; if(k==1)a=1; else if(k&&!a)a=2; } if(a)any=1; if(a!=1)all=0; if(any&&!all)break; }
-  return any?all?2:1:0;
-}
 static void poison(u8 pf,u16 r0,u16 n); static void sky_poison(u16 r0,u16 n);
 static void blit_copy(u32 s,u32 d,u16 w,u16 h);
 /* Only the visible window of each buffer is valid: columns that leave it are forgotten, and when the scroll position wraps
    around (512 pixels) the blitter moves the window to its other place. */
 static s16 at[3];
 static void window(u8 pf,u8 fresh){
-  s16 p=(psx[pf]>>3)&~1,o=at[pf],c,e; u16 r,i,my=map_row(pf); if(fresh){ u8 *q=&QST(pf,0,0); u16 z=29*28; while(z--)*q++=0; } at[pf]=p; if(fresh||p==o)return;
+  s16 p=(psx[pf]>>3)&~1,o=at[pf],c,e; u16 r,i,my=map_row(pf); if(fresh){ u8 *q=&QST(pf,0,0); u16 z=29*28; while(z--)*q++=0; pst_clear(pf); } at[pf]=p; if(fresh||p==o)return;
   if(p-o>32||o-p>32){ u32 s=p>o?0:64,d=64-s; u16 k; for(k=0;k<2;k++){ u32 b=k?(pf==1?MIDM:FARM):(pf==2?FARP:pf?backp:CLEAN); if(k&&!(pf==1?three:pf==2&&sky))break; blit_copy(b+s,b+d,24,896); }
     { u8 *q=&QST(pf,0,0); u16 z=29*28; while(z--)*q++=0; }
-    if(!pf)dmgfull[0]=dmgfull[1]=1; compver++; o+=p>o?64:-64; }
+    if(!pf)dmgfull[0]=dmgfull[1]=1; else for(r=0;r<29;r++){ u32 *z=(u32*)(pst[pf][r]+(s>>1)),*y=(u32*)(pst[pf][r]+(d>>1)); for(i=0;i<6;i++)*y++=*z++; }
+    o+=p>o?64:-64; }
   if(p>o){ c=o; e=p; } else { c=p+38; e=o+38; }
   for(;c<e;c++) for(i=0;i<npfl[pf];i++){ u32 b=((u32)pfl[pf][i]<<12)+(c&63); for(r=0;r<29;r++){ u32 q=b+((my+r)&63)*64; SHADOW[q]=~VRAM[q]; } }
 }
-static u8 kind[3][29];
 static void update_cells(u8 pf){
   static u8 mark[21][29]; u8 rows[29],nr=fine[pf]?29:28,f=fine[pf]; u16 left=(psx[pf]>>3)&~1,tx=left&63,my=map_row(pf),r,i,any=0;
   if(!pf&&moved0){ moved0=0; damage(0,left,19,896); damage(1,left,19,896); }
@@ -207,7 +212,7 @@ static void update_cells(u8 pf){
     for(i=0;i<npfl[pf];i++) for(r=0;r<nr;r++){ u32 o=((u32)pfl[pf][i]<<12)+((my+r)&63)*64; u32 *a=(u32*)(VRAM+o),*z=(u32*)(SHADOW+o); u16 k,x=tx>>1;      /* drawn: the window only */
       for(k=19;k;k--){ z[x]=a[x]; x=(x+1)&31; } for(k=13;k;k--){ z[x]=~a[x]; x=(x+1)&31; } }
     if(!pf){ damage(0,left,19,896); damage(1,left,19,896); }
-    goto drawn; }
+    return; }
   for(i=0;i<npfl[pf];i++){ u32 base=(u32)pfl[pf][i]<<12;
     for(r=0;r<nr;r++){ u32 *a,*s; u16 k,c=tx,at=0; u32 o=base+((my+r)&63)*64;
       a=(u32*)(VRAM+o+c); s=(u32*)(SHADOW+o+c);
@@ -218,10 +223,8 @@ static void update_cells(u8 pf){
   for(i=0;i<19;i++){ s16 st=-1; u16 c=left+i*2; for(r=0;r<=nr;r++){ u8 was;
       if(r<nr&&(was=mark[i][r])){ mark[i][r]=0; rows[r]=1; if(!(c&2)&&mark[i+1][r]){ mark[i+1][r]=2; draw_cells(pf,c,r,(my+r)&63,4); } else if(was!=2)draw_cells(pf,c,r,(my+r)&63,2); if(st<0)st=r; }
       else if(st>=0){ if(!pf){ u16 l0=st?st*8-f:0,l1=r*8-f; u32 o=(u32)l0*LINE+c; if(l1>224)l1=224; o=(u32)l0*LINE+c; damage(0,o,1,(l1-l0)*4); damage(1,o,1,(l1-l0)*4); } st=-1; } } }
-drawn:
-  if(pf&&three){ u8 *k=kind[pf]; for(r=0;r<nr;r++) if(rows[r])k[r]=row_kind(pf,(my+r)&63); for(r=0;r<28;r++)rowstate[pf][r]=f&&k[r]!=k[r+1]?1:k[r]; }
 }
-static void poison(u8 pf,u16 r0,u16 n){ u16 i,my=map_row(pf); for(;n;n--,r0++) for(i=0;i<npfl[pf];i++){ u32 o=((u32)pfl[pf][i]<<12)+((my+r0)&63)*64; u16 k; for(k=0;k<64;k++)SHADOW[o+k]=~VRAM[o+k]; } }
+static void poison(u8 pf,u16 r0,u16 n){ u16 i,my=map_row(pf); if(pf)cdirty[0]=cdirty[1]=CHANGED; for(;n;n--,r0++) for(i=0;i<npfl[pf];i++){ u32 o=((u32)pfl[pf][i]<<12)+((my+r0)&63)*64; u16 k; for(k=0;k<64;k++)SHADOW[o+k]=~VRAM[o+k]; } }
 
 /* ---------- blitter ---------- */
 /* Blits are queued: the interrupt at the end of one starts the next, so the CPU goes on meanwhile. The picture is shown
@@ -246,33 +249,68 @@ static u8 covered(s16 r,s16 c){                                       /* are the
   return 0;
 }
 static void sky_cells(void){                                          /* draw changed cells of the fixed layer, 4 at a time; hidden ones when there is time */
-  u16 *v=VRAM+0x4008,*h=skyshadow,r,c,k,y,bank=TCTL[28]&7,spare=vmove?0:6; u8 w=0;
+  u16 *v=VRAM+0x4008,*h=skyshadow,r,c,k,y,bank=TCTL[28]&7,spare=vmove?0:6;
   for(r=0;r<28;r++,v+=36,h+=36) for(c=0;c<36;c+=4) if(*(u32*)(v+c)!=*(u32*)(h+c)||*(u32*)(v+c+2)!=*(u32*)(h+c+2)){
     u32 px[4][8],*b[4]; u16 q=SL[BANDS+(r>>1)]; if(!newset&&covered(r,c)){ if(!spare)continue; spare--; }
-    if(!w){ w=1; compver++; } held=b;
+    held=b; cdirty[0]|=1L<<r; cdirty[1]|=1L<<r;
     for(k=0;k<4;k++){ u16 t=h[c+k]=v[c+k]; u8 cl=CLS[t]; nheld=k; if(!cl)b[k]=(u32*)no_tile; else if(cl==1)b[k]=tile_raw(q,t,bank); else { b[k]=px[k]; for(y=0;y<8;y++)px[k][y]=0; tile_planes(q,t,bank,px[k],cl); } }
     nheld=0; put_cells(b,(u8*)SKYP+(u32)r*8*SKB*4+8+c,8,SKB); }
 }
 static void sky_poison(u16 r0,u16 n){ u16 *v=VRAM+0x4008+r0*36,*h=skyshadow+r0*36,k=n*36; while(k--)*h++=~*v++; }
-static void merge_blit(u16 con,u16 sh,u32 a,u32 bb,s16 bm,u32 c,s16 cm,u32 d,u16 rows){
-  blit(con|(sh<16?sh<<12:0),sh<<12,a,RB-44,bb,bm,c,cm,d,0,(rows*32)<<6|22);                       /* bit 8 of sh: do not shift A */
+/* Fixed + far + middle layers -> back playfield. Every 16 pixels only what shows is brought in: a set of 1 fixed, 2 far,
+   4 middle layer, drawn in this order; a wider set gives the same picture, so short pieces join their neighbours. */
+static const u8 setcost[8]={0,2,2,6,2,4,4,10},setblits[8]={0,1,1,2,1,1,1,3};     /* clocks per word */
+typedef struct { u8 op,x,n; } Span;
+static u8 join(Span *z,u8 k,u16 oh){                                   /* oh: clocks lost per blit, for each line of the piece */
+  u8 i,o=1; for(i=1;i<k;i++){ Span *a=z+o-1,*b=z+i; u8 u=a->op|b->op;
+    if((s16)(setcost[u]*(a->n+b->n)-setcost[a->op]*a->n-setcost[b->op]*b->n)<=(s16)((setblits[a->op]+setblits[b->op]-setblits[u])*oh)){ a->op=u; a->n+=b->n; } else z[o++]=*b; }
+  return o;
 }
-static __attribute__((noinline)) void merge_back(u8 b){               /* fixed + far + middle layers -> back playfield, when any moved */
-  static u16 last[2][3]; u16 org=((psx[1]-32+((32-psx[1])&31))&~31)-32,far=(psx[2]-psx[1]+org)&511,sk=64+org-psx[1],r,n,fs=-far&15,ks=-sk&15,key=sky?psx[1]:org; u8 moved;
+static __attribute__((noinline)) void merge_back(u8 b){
+  static u16 last[2][2]; static u32 ops[28][5]; u16 org=((psx[1]-32+((32-psx[1])&31))&~31)-32,far=psx[2]-psx[1]+org,sk=64+org-psx[1],key=sky?psx[1]:psx[1]>>4;
+  u16 fs=-far&15,ks=-sk&15,w0=(psx[1]-org)>>4,nw=((psx[1]&15)+288+15)>>4,r,n,i; u8 moved,f1=fine[1]!=0,f2=fine[2]!=0; u32 dirty;
+  u32 mid=BACKP+w0*2+(org>>3),mms=MIDM+w0*2+(org>>3),fo=(((far+fs)>>4)+w0)*2,so=(((sk+ks)>>4)+w0)*2,tail=nw==18?0xffff0000:0xffffff00;
   if(sky)sky_cells();
-  moved=last[b][1]!=key||last[b][2]!=compver; if(!moved&&last[b][0]==far)return; last[b][0]=far; last[b][1]=key; last[b][2]=compver;
-  for(r=0;r<28;r+=n){ u8 m=rowstate[1][r],f=rowstate[2][r]; u32 o=(u32)r*8*LINE,d=COMP(b)+(u32)r*8*176,mp=BACKP+o+(org>>3),mm=MIDM+o+(org>>3),fo=o+((far+fs)>>4)*2;
-    for(n=1;r+n<28&&rowstate[1][r+n]==m&&rowstate[2][r+n]==f;n++);
-    if(m==2){ if(moved)merge_blit(0x03aa,0,0,0,0,mp,RB-44,d,n); continue; }
-    if(sky&&f!=2){ merge_blit(0x05cc,ks,0,SKYP+(u32)r*8*SKB*4+((sk+ks)>>4)*2,SKB-44,0,0,d,n);
-      if(f)merge_blit(0x0fca,fs,FARM+fo,FARP+fo,RB-44,d,0,d,n);
-      if(m)merge_blit(0x0fca,0,mm,mp,RB-44,d,0,d,n); }
-    else if(m)merge_blit(0x0fac,fs|0x100,mm,FARP+fo,RB-44,mp,RB-44,d,n);
-    else merge_blit(0x05cc,fs,0,FARP+fo,RB-44,0,0,d,n); }
+  moved=last[b][1]!=key; if(moved||last[b][0]!=far)cdirty[b]=CHANGED; dirty=cdirty[b]; if(!dirty)return; cdirty[b]=0; last[b][0]=far; last[b][1]=key;
+  for(r=0;r<28;r++) if(dirty>>r&1){                                   /* what each piece needs */
+    u32 *o=ops[r],*m=(u32*)(pst[1][r]+(psx[1]>>4)),*f=(u32*)(pst[2][r]+(fo>>1));
+    for(i=0;i<5;i++,m++,f++){ u32 a=*m,z=0x02020202,base; if(f1)a&=m[16];
+      if(sky){ z=*f; if(fs)z&=*(u32*)((u8*)f-1); if(f2){ z&=f[16]; if(fs)z&=*(u32*)((u8*)f+63); } }
+      base=~a>>1&0x01010101; o[i]=(~a&0x01010101)<<2|(base&~z)<<1|(base&~(z>>1)); }
+    o[4]&=tail; }
+  for(r=0;r<28;r+=n){ Span sp[20]; u8 k=0,*o=(u8*)ops[r]; u32 y,dst; n=1; if(!(dirty>>r&1))continue;
+    while(r+n<28&&dirty>>(r+n)&1){ u32 *p=ops[r],*q=ops[r+n]; if(p[0]!=q[0]||p[1]!=q[1]||p[2]!=q[2]||p[3]!=q[3]||p[4]!=q[4])break; n++; }
+    for(i=0;i<nw;){ u16 j=i+1; while(j<nw&&o[j]==o[i])j++; sp[k].op=o[i]; sp[k].x=i; sp[k++].n=j-i; i=j; }
+    { static const u8 ohs[4]={0,8,4,3}; u8 oh=n<4?ohs[n]:n<9?2:1,q; do{ q=k; k=join(sp,k,oh); }while(k<q); }
+    y=(u32)r*8*LINE; dst=COMP(b)+(u32)r*8*176+w0*2;
+    while(k--){                                                       /* right to left: a shifted piece spoils the word before it, which comes next */
+      u16 x=sp[k].x*2,w=sp[k].n,op=sp[k].op,h=(n*32)<<6; u32 d=dst+x;
+      if(op&1){ u16 e=ks?1:0,ww=w+e; u32 a=SKYP+(u32)r*8*SKB*4+so+x-e*2;
+        if(op==5){ blit(0x0fac,ks<<12,mms+y+x-e*2,RB-ww*2,a,SKB-ww*2,mid+y+x-e*2,RB-ww*2,d-e*2,44-ww*2,h|ww); continue; }
+        blit(0x09f0|ks<<12,0,a,SKB-ww*2,0,0,0,0,d-e*2,44-ww*2,h|ww); }
+      if(op&2){ u16 e=fs?1:0,ww=w+e; u32 a=y+fo+x-e*2;
+        if(op==6){ blit(0x0fac,fs<<12,mms+y+x-e*2,RB-ww*2,FARP+a,RB-ww*2,mid+y+x-e*2,RB-ww*2,d-e*2,44-ww*2,h|ww); continue; }
+        if(op&1)blit(0x0fca|fs<<12,fs<<12,FARM+a,RB-ww*2,FARP+a,RB-ww*2,d-e*2,44-ww*2,d-e*2,44-ww*2,h|ww);
+        else blit(0x09f0|fs<<12,0,FARP+a,RB-ww*2,0,0,0,0,d-e*2,44-ww*2,h|ww); }
+      if(op==4)blit(0x09f0,0,mid+y+x,RB-w*2,0,0,0,0,d,44-w*2,h|w);
+      else if(op&4)blit(0x0fca,0,mms+y+x,RB-w*2,mid+y+x,RB-w*2,d,44-w*2,d,44-w*2,h|w); } }
 }
+#ifdef CHECK                                                           /* bench only: compare with the plain way, visible pixels */
+u32 chk[4];                                                           /* pictures, wrong ones, wrong words, last wrong row/word */
+static u16 wd(u32 a,u32 bit){ return *(u32*)(a+(bit>>4)*2)<<(bit&15)>>16; }
+static void check(u8 b){
+  u16 org=((psx[1]-32+((32-psx[1])&31))&~31)-32,far=psx[2]-psx[1]+org,sk=64+org-psx[1],y,p,x,w0=psx[1]-org; u32 bad=0; blit_wait();
+  for(y=0;y<224;y++)for(p=0;p<4;p++)for(x=0;x<18;x++){ u32 X=w0+x*16; u16 v=0,m; u32 l=((u32)y*4+p)*RB;
+    if(sky)v=wd(SKYP+((u32)y*4+p)*SKB,sk+X);
+    if(npfl[2]){ m=sky?wd(FARM+l,far+X):0xffff; v=(v&~m)|(wd(FARP+l,far+X)&m); }
+    if(npfl[1]){ m=wd(MIDM+l,org+X); v=(v&~m)|(wd(BACKP+l,org+X)&m); }
+    if(v!=wd(COMP(b)+((u32)y*4+p)*44,X)){ bad++; chk[3]=(u32)y<<16|p<<8|x; } }
+  chk[0]++; if(bad){ chk[1]++; chk[2]+=bad; }
+}
+#endif
 static __attribute__((noinline)) void restore(u8 b){
   Rect *r=dmg[b]; u16 n=ndmg[b];
-  if(dmgfull[b]){ blit_copy(CLEAN,BUF(b),RB/2,896); dmgfull[b]=0; } else for(;n;n--,r++){ u32 o=(u32)r->off*2; blit_copy(CLEAN+o,BUF(b)+o,r->w,r->h); }
+  if(dmgfull[b]){ blit_copy(CLEAN+at[0],BUF(b)+at[0],19,896); dmgfull[b]=0; } else for(;n;n--,r++){ u32 o=(u32)r->off*2; blit_copy(CLEAN+o,BUF(b)+o,r->w,r->h); }
   ndmg[b]=0;
 }
 
@@ -465,12 +503,13 @@ static __attribute__((noinline)) void move_bands(u8 pf){               /* shift[
     b0=b1=m?(pf==1?MIDM:FARM):(pf==2?FARP:pf?backp:CLEAN); if(!m&&pf==1&&!three)b1=backp=BACKP+FARP-backp;
     b0+=up+at[pf]; b1+=dn+at[pf];
     if(b0==b1-dn+up&&n<0){ u32 e=(u32)(h-1)*RB+36; blit(0x09f0,2,b0+e,RB-38,0,0,0,0,b1+e,RB-38,h<<6|19); } else blit_copy(b0,b1,19,h); }
-  { u8 *q=&QST(pf,0,0),*kd=kind[pf]; u16 z=(29-a*2)*28,y=a*2*28;
-    if(n>0){ for(i=0;i<(s16)z;i++)q[i]=q[i+y]; for(;i<29*28;i++)q[i]=0; for(i=0;i<29-a*2;i++)kd[i]=kd[i+a*2]; }
-    else { for(i=29*28-1;i>=(s16)y;i--)q[i]=q[i-y]; for(;i>=0;i--)q[i]=0; for(i=28;i>=a*2;i--)kd[i]=kd[i-a*2]; } }
+  { u8 *q=&QST(pf,0,0); u16 z=(29-a*2)*28,y=a*2*28;
+    if(n>0){ for(i=0;i<(s16)z;i++)q[i]=q[i+y]; for(;i<29*28;i++)q[i]=0; }
+    else { for(i=29*28-1;i>=(s16)y;i--)q[i]=q[i-y]; for(;i>=0;i--)q[i]=0; }
+    if(pf){ u32 v=npfl[pf]?0:0x01010101,*p=(u32*)pst[pf]; s16 t=(29-a*2)*16,o=a*32; if(n>0){ for(i=0;i<t;i++)p[i]=p[i+o]; for(;i<29*16;i++)p[i]=v; } else { for(i=29*16-1;i>=o;i--)p[i]=p[i-o]; for(;i>=0;i--)p[i]=v; } } }
   if(n>0)poison(pf,28-a*2,a*2+f); else poison(pf,0,a*2+f);
   if(!pf)moved0=1; else if(pf==1&&sky)sky_poison(0,28);
-  compver++;
+  if(pf)cdirty[0]=cdirty[1]=CHANGED;
 }
 static void new_bands(u8 pf){ s16 n=shift[pf],i; for(i=n>0?BANDS-n:0;i<(n>0?BANDS:-n);i++){ u16 q=SL[(pf?BANDS:0)+i]; count_band(q,3); Q[q].runs=0; choose(q); } }
 
@@ -573,7 +612,7 @@ static __attribute__((noinline)) u8 native_setup(void){                         
       if(c[2]&&c[1]&&want[2]!=want[1]&&(want[1]||want[2]))want[1]=want[2]=99;       /* they share the colours */
       for(i=0;i<3;i++) if(want[i]){ if(want[i]==99){ ypos[i]=goal[i]; fine[i]=goal[i]&7; full[i]=1; if(i==1&&!three){ u8 *q=&QST(1,0,0); u16 z=29*28; while(z--)*q++=0; backp=BACKP+FARP-backp; } } else { shift[i]=want[i]; ypos[i]=(ypos[i]+want[i]*16)&511; } }
       vmove=still[0]<6; { s16 d=(goal[0]-ypos[0])&511; objdy=d>255?d-512:d; } }
-    same0=same; if(!same)newset=1; if(!same&&native==2){ { u16 r; for(r=0;r<28;r++){ if(!c[1])rowstate[1][r]=0; if(!c[2])rowstate[2][r]=0; } } if(sky)sky_poison(0,28); if(!c[1])clear_back(); if(!c[0])dmgfull[0]=dmgfull[1]=1; poison(0,0,29); poison(1,0,29); poison(2,0,29); compver++; } }
+    same0=same; if(!same)newset=1; if(!same&&native==2){ if(sky)sky_poison(0,28); if(!c[1])clear_back(); if(!c[0])dmgfull[0]=dmgfull[1]=1; poison(0,0,29); poison(1,0,29); poison(2,0,29); cdirty[0]=cdirty[1]=CHANGED; } }
   return 1;
 }
 static void native_enter(void){
@@ -590,7 +629,7 @@ static void native_enter(void){
   for(i=0;i<28*36;i++)hudshadow[i]=0; for(i=0;i<28;i++){ hudused[i]=0; hudver[i]=bandver[i>>1]-1; }
   CUSTL(0x44)=0xffffffff; CUST(0x9c)=0x0040; CUST(0x9a)=0x8040;
   native_copper(0); native_copper(1); dmgfull[0]=dmgfull[1]=1; ndmg[0]=ndmg[1]=0; paltodo[0]=paltodo[1]=1;
-  poison(0,0,29); poison(1,0,29); poison(2,0,29); compver++; sky_poison(0,28); newset=1; native=2;
+  poison(0,0,29); poison(1,0,29); poison(2,0,29); cdirty[0]=cdirty[1]=CHANGED; sky_poison(0,28); newset=1; native=2;
 }
 static void native_leave(void){ u8 *q=(u8*)chg; u16 k=sizeof chg; idle_flip(); blit_wait(); CUST(0x9a)=0x0040; CUST(0x96)=0x0020; make_copper(); COPPER[5]=0x0201; CUSTL(0x80)=(u32)COPPER; CUST(0x88)=0; while(k--)*q++=1; { u32 *p=(u32*)F(0x9a8000),n=0x28000/4; while(n--)*p++=0; p=(u32*)SCR(0); n=2*0x12000/4; while(n--)*p++=0; } flush_colors(); make_copper(); set_screen(0); native=0; }
 static void render_native(u8 b){
@@ -601,7 +640,11 @@ static void render_native(u8 b){
 #endif
   collect(); pack(); see(); for(i=0;i<(three?3:2);i++) if(shift[i])move_bands(i);
   recolour(); if(shift[0])new_bands(0); if(shift[1])new_bands(1); shift[0]=shift[1]=shift[2]=0;
-  window(1,newset); window(0,newset); if(three)window(2,newset); newset=0; blit_wait(); update_cells(1); if(three){ update_cells(2); merge_back(b); } update_cells(0); restore(b);
+  window(1,newset); window(0,newset); if(three)window(2,newset); newset=0; blit_wait(); update_cells(1); if(three){ update_cells(2); merge_back(b);
+#ifdef CHECK
+    check(b);
+#endif
+  } update_cells(0); restore(b);
   for(p=0;p<8;p++){ for(i=0;i<nobj;i++) if(obj[i].hw!=1&&obj[i].pri==p)bob_draw(obj+i,b); for(i=0;i<nobj;i++) if(obj[i].hw!=1&&obj[i].pri==p)uncover(obj+i,b); }
   hud(b); hw_sprites(b); native_palette(b); backdrop(b); native_scroll(b); meter(b);
 }
