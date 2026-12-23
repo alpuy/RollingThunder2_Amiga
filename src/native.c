@@ -71,7 +71,7 @@ static u8 nearest(Quant *z,u32 c,u32 *err){
 static u8 map_pen(u16 q,u16 p){                                       /* first use of a pen in a band */
   Quant *z=Q+q; u32 c=target_rgb(p),e; u8 s=nearest(z,c,&e);
   if(e>60&&z->n<15){ s=++z->n; z->rep[s]=p; z->rgb[s]=c; paltodo[0]=paltodo[1]=1; }
-  else if(e>z->tol){ z->flag=1; if(e>5000&&z->cool>4&&z->runs<3)z->cool=4; }
+  else if(e>z->tol){ z->flag=1; { u16 w=z->runs<3?4:12; if(e>5000&&z->cool>w)z->cool=w; } }
   set_map(q,p,s); return s;
 }
 /* choose the 15 colours of a band again from pen counts */
@@ -440,6 +440,12 @@ static __attribute__((noinline)) void count_band(u16 q,u16 step){               
         if(!o->hw&&o->y<band*16+16&&o->y+o->H>band*16){ u8 *g=objsrc(o); u16 z=o->a?32:16; for(r=0;r<z;r+=2)for(x=r>>1&1;x<z;x+=2){ u8 cc=g[r*32+x]; if(cc!=255)count(o->bank<<8|cc,1); } } } }
     }
 }
+/* sprites of the last 3 frames, each once: things that blink count too */
+static struct { u16 a,b,bank,t; } seen[96]; static u16 nseen;
+static void see(void){
+  u16 i,k,n=0; for(i=0;i<nseen;i++) if((u16)(nframe-seen[i].t)<3)seen[n++]=seen[i]; nseen=n;
+  for(i=0;i<nobj;i++) if(obj[i].hw==1){ Obj *o=obj+i; for(k=0;k<nseen;k++) if(seen[k].b==o->b&&seen[k].bank==o->bank&&seen[k].a==o->a)break; if(k==96)continue; if(k==nseen){ nseen++; seen[k].a=o->a; seen[k].b=o->b; seen[k].bank=o->bank; } seen[k].t=nframe; }
+}
 static __attribute__((noinline)) void recolour(void){
   static u16 next,todo; u16 i,q; if(nframe==1)todo=0; if(todo){ q=todo-1; todo=0; choose(q); if(q<QHW){ u8 pf=q>=BANDS; u16 r=(band_of(q)-(pf?BANDS:0))*2; poison(pf,r,3); if(pf&&three)poison(2,r,3); if(pf&&sky)sky_poison(r,2); } return; }
   if(shift[0]||shift[1])return;
@@ -447,7 +453,7 @@ static __attribute__((noinline)) void recolour(void){
   for(i=0;i<BANDS;i+=BANDS-1){ q=SL[i]; if(Q[q].flag&&!Q[q].cool){ count_band(q,1); todo=q+1; return; } }      /* the status text first */
   if((roz_native||vmove)&&(nframe&3)){ if(!Q[QHW].flag||Q[QHW].cool)return; next=QHW; }                                   /* its blocks are costly to redraw in new colours */
   for(i=0;i<QHW+1;i++){ q=next; next=next==QHW?0:next+1; if(Q[q].flag&&!Q[q].cool)break; } if(i==QHW+1)return;
-  if(q==QHW){ for(i=0;i<nobj;i++) if(obj[i].hw==1){ u8 *g=objsrc(obj+i); u16 x,y,z=obj[i].a?32:16; for(y=0;y<z;y+=2)for(x=y>>1&1;x<z;x+=2){ u8 c=g[y*32+x]; if(c!=255)count(obj[i].bank<<8|c,2); } } }
+  if(q==QHW){ for(i=0;i<nseen;i++){ Obj t,*o=&t; u8 *g; u16 x,y,z; t.a=seen[i].a; t.b=seen[i].b; t.bank=seen[i].bank; g=objsrc(o); z=t.a?32:16; for(y=0;y<z;y+=2)for(x=y>>1&1;x<z;x+=2){ u8 c=g[y*32+x]; if(c!=255)count(t.bank<<8|c,2); } } }
   else count_band(q,1);
   todo=q+1;
 }
@@ -593,7 +599,7 @@ static void render_native(u8 b){
 #ifdef DBG
   dbg[0]=dbg[1]=dbg[2]=0; dbg[3]=(u32)(u8)shift[0]<<24|(u32)(u8)shift[1]<<16|full[0]<<12|full[1]<<8|same0<<4|(ypos[0]&15);
 #endif
-  collect(); pack(); for(i=0;i<(three?3:2);i++) if(shift[i])move_bands(i);
+  collect(); pack(); see(); for(i=0;i<(three?3:2);i++) if(shift[i])move_bands(i);
   recolour(); if(shift[0])new_bands(0); if(shift[1])new_bands(1); shift[0]=shift[1]=shift[2]=0;
   window(1,newset); window(0,newset); if(three)window(2,newset); newset=0; blit_wait(); update_cells(1); if(three){ update_cells(2); merge_back(b); } update_cells(0); restore(b);
   for(p=0;p<8;p++){ for(i=0;i<nobj;i++) if(obj[i].hw!=1&&obj[i].pri==p)bob_draw(obj+i,b); for(i=0;i<nobj;i++) if(obj[i].hw!=1&&obj[i].pri==p)uncover(obj+i,b); }
