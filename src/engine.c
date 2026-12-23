@@ -289,6 +289,9 @@ void __attribute__((noinline)) idle_tick(void){ while((s32)(ticks-done)<0); }
 void __attribute__((noinline)) idle_flip(void){ while(flip_pending); }
 void engine_frame(void){
   if(W16(0x260002)) slave_main();
+#ifdef STAGE                                                           /* test builds: start at stage STAGE (0-7), checkpoint CHECKP */
+  { static u8 set; if(W16(0x1001b2)==0x18&&W16(0x1001be)<=2&&!set&&W16(0x100000)){ *(volatile u16*)0x1001c0=STAGE; *(volatile u16*)0x1001ca=CHECKP*4; } }
+#endif
   static u8 skipped;
   if((s32)(ticks-done)<=1 || ++skipped>6){                 /* on time, or too many game steps without a picture */
     skipped=0;

@@ -24,6 +24,8 @@ Joystick en el puerto 2 (segundo jugador en el 1) o teclado: cursores, Ctrl/Z di
 
 - `src/native.c`, fases: doble playfield de 4+4 planos con scroll por hardware; el copper da 15+15 colores a cada banda
   de 16 líneas; personajes con 4 parejas de sprites de 64 píxeles; marcador, objetos con zoom y camión con el blitter.
+  Las capas con otra velocidad de scroll y la capa fija del fondo se funden con el blitter en el playfield trasero. Los blits
+  van en una cola por interrupción (`blit`, y `int3` en `src/start.S`), así la CPU sigue trabajando mientras tanto.
 - `src/engine.c`, intro, título y escenas con rotación o zoom de plano: dibujado por CPU a 256 colores.
 
 ## Sonido
@@ -35,6 +37,11 @@ en los 4 canales de Paula leyendo las muestras de fast RAM. Los efectos quitan u
 
 ## Estado
 
-- Probado: intro, título, demo y fase 1. Resto de fases sin probar.
+- Las 8 fases arrancan y se dibujan con el motor nativo. Probadas desde sus puntos de control y en algunas zonas avanzadas; no
+  se ha jugado ninguna de principio a fin ni se ha llegado a los jefes.
+- A 14 MHz con fast RAM (FS-UAE): 8-30 cuadros/s con el juego a velocidad normal o casi. Más lento: el camión de la fase 1
+  (6-8 cuadros/s, juego al 70-90 %) y la cámara subiendo o bajando (3-6 cuadros/s, juego al 35-70 %).
 - Música y efectos: todos convertidos. Comprobados en FS-UAE solo los del principio de la fase 1.
 - Pruebas: `tools/bench.sh` (banco en PC con Musashi), `tools/play.sh` (FS-UAE), `make DEF=-DMETER` + `tools/meter.py` (velocidad).
+- Fases sueltas: `make disk DEF="-DSTAGE=4 -DCHECKP=1"` arranca en la fase 5, segundo punto de control (`STAGE` 0-7); borrar antes
+  `build/engine.elf`. En el banco, `tools/stages.sh SALIDA CUADROS PASO "fase:punto ..."`; `THEN=236000` mide como a 14 MHz.

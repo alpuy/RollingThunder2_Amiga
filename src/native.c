@@ -138,7 +138,8 @@ static __attribute__((noinline)) void draw_cells(u8 pf,u16 c,u16 r,u16 my,u16 n)
   { s16 yy; u32 off=(u32)(u16)(top+y0)*LINE+c; u8 *d=(u8*)(pf==2?FARP:pf?BACKP:CLEAN)+off;
     if(n==4)put_cells(b,d,y1-y0,RB);
     else { u32 *vp=b[0],*wp=b[1]; for(yy=y0;yy<y1;yy++,d+=LINE){ u32 v=*vp++,w=*wp++; *(u16*)(d+RB*3)=(u16)(v<<8)|(u8)w; w>>=8; *(u16*)(d+RB*2)=(u16)(v&0xff00)|(u8)w; v>>=8; w>>=8; *(u16*)(d+RB)=(u16)(v&0xff00)|(u8)w; v>>=8; w>>=8; *(u16*)d=(u16)(v&0xff00)|(u8)w; } }
-    if(msk){ u8 *e=(u8*)(pf==1?MIDM:FARM)+off; for(yy=y0;yy<y1;yy++,e+=LINE){ u8 *m=(u8*)ma+yy; u16 k=m[0]<<8|m[8];
+    if(msk&&n==4&&!((ma[0][0]&ma[0][1]&ma[1][0]&ma[1][1]&ma[2][0]&ma[2][1]&ma[3][0]&ma[3][1])+1)){ u32 *e=(u32*)((pf==1?MIDM:FARM)+off); for(yy=y1-y0;yy;yy--,e+=LINE/4) e[0]=e[RB/4]=e[RB/2]=e[RB*3/4]=0xffffffff; }
+    else if(msk){ u8 *e=(u8*)(pf==1?MIDM:FARM)+off; for(yy=y0;yy<y1;yy++,e+=LINE){ u8 *m=(u8*)ma+yy; u16 k=m[0]<<8|m[8];
         if(n==4){ u32 w=(u32)k<<16|(u16)(m[16]<<8|m[24]); *(u32*)e=*(u32*)(e+RB)=*(u32*)(e+RB*2)=*(u32*)(e+RB*3)=w; } else *(u16*)e=*(u16*)(e+RB)=*(u16*)(e+RB*2)=*(u16*)(e+RB*3)=k; } }
   }
 }
@@ -374,6 +375,7 @@ static __attribute__((noinline)) void hud(u8 b){
 static __attribute__((noinline)) void recolour(void){
   static u16 next,todo; u16 i,q; if(nframe==1)todo=0; if(todo){ q=todo-1; todo=0; choose(q); if(q<QHW){ u8 pf=q>=BANDS; u16 r=(pf?q-BANDS:q)*2; poison(pf,r,3); if(pf&&three)poison(2,r,3); if(pf&&sky)sky_poison(r,2); } return; }
   for(i=0;i<QHW+1;i++){ if(Q[i].cool)Q[i].cool--; if(!(nframe&127)&&Q[i].runs)Q[i].runs--; }
+  if(roz_native&&(nframe&3)){ if(!Q[QHW].flag||Q[QHW].cool)return; next=QHW; }                                   /* its blocks are costly to redraw in new colours */
   for(i=0;i<QHW+1;i++){ q=next; next=next==QHW?0:next+1; if(Q[q].flag&&!Q[q].cool)break; } if(i==QHW+1)return;
   if(q==QHW){ for(i=0;i<nobj;i++) if(obj[i].hw==1){ u8 *g=objsrc(obj+i); u16 x,y,z=obj[i].a?32:16; for(y=0;y<z;y+=2)for(x=y>>1&1;x<z;x+=2){ u8 c=g[y*32+x]; if(c!=255)count(obj[i].bank<<8|c,2); } } }
   else { u8 pf=q>=BANDS; u16 band=pf?q-BANDS:q,r,c,x,my=map_row(pf);
@@ -404,7 +406,7 @@ static void meter(u8 b){ u16 i; m_drawn++; if(ticks-m_t>=60){ m_val=m_drawn<<7|m
 #define BLNK 0x20                         /* border stays black whatever colour 0 is */
 #endif
 static u16 *pal_block(u16 *c,u8 b,u16 band){                          /* 15+15 colours into bank band&3, high then low bits */
-  u16 h,i; for(h=0;h<2;h++){ M(0x106,(band&3)<<13|0x1000|BLNK|h<<9) cop_bg[b][band][h]=c+1; M(0x180,0) cop_col[b][band][h]=c+1; for(i=1;i<16;i++){M(0x180+i*2,0)} cop_col[b][BANDS+band][h]=c+1; for(i=17;i<32;i++){M(0x180+i*2,0)} } return c;
+  u16 h,i; for(h=0;h<2;h++){ M(0x106,(band&3)<<13|0x1000|BLNK|h<<9) cop_bg[b][band][h]=c+1; M(BLNK||band&3?0x180:0x1fe,0) cop_col[b][band][h]=c+1; for(i=1;i<16;i++){M(0x180+i*2,0)} cop_col[b][BANDS+band][h]=c+1; for(i=17;i<32;i++){M(0x180+i*2,0)} } return c;
 }
 static void native_copper(u8 b){
   u16 *c=NCOP(b),i,h;
@@ -467,20 +469,22 @@ static void sky_visible(void){                                        /* is the 
 }
 static void clear_back(void){ u32 *p=(u32*)BACKP,n=0x18800/4; while(n--)*p++=0; }
 static __attribute__((noinline)) u8 native_setup(void){                                         /* can this frame be shown natively? */
-  static const u8 pr[6]={2,3,4,5,1,7}; static u8 lused; u16 i; s16 k; u8 n=0,l[3][4],c[3]={0,0,0}; u8 *g=PALRAM+0xb001;
-  for(i=0;i<6;i++) if((TCTL[16+i]&15)!=pr[i])return 0;
+  u8 ord[4]={0,1,2,3}; static u8 lord[4]; static u8 lused; u16 i; s16 k; u8 n=0,l[3][4],c[3]={0,0,0}; u8 *g=PALRAM+0xb001;
+  if((TCTL[20]&15)!=1||(TCTL[21]&15)!=7)return 0;                      /* one layer fixed behind, the text in front, four between */
+  for(i=0;i<4;i++){ u16 v=TCTL[16+i]&15; if(v<2||v>6)return 0; for(k=i;k&&(TCTL[16+ord[k-1]]&7)>v;k--)ord[k]=ord[k-1]; ord[k]=i; }
   if((g[0]<<8|g[2])!=0x4a||(g[4]<<8|g[6])!=0x16a||(g[7]<<8|g[9])!=0x21||(g[11]<<8|g[13])!=0x101)return 0;
   { static const u8 adj[4]={4,2,1,0}; u32 pos[4]; u8 keep=native==2,g,used=0;
     for(k=0;k<4;k++){ u16 x=(TCTL[k*4+1]+44+adj[k])&511,y=(TCTL[k*4+3]+24)&511; if(layer_used(k))used|=1<<k; pos[k]=(u32)y<<16|x; }
-    if(used!=lused)keep=0;
+    if(used!=lused)keep=0; for(k=0;k<4;k++) if(ord[k]!=lord[k]){ lord[k]=ord[k]; keep=0; }
     if(keep) for(i=0;i<3;i++) for(k=1;k<npfl[i];k++) if(pos[pfl[i][k]]!=pos[pfl[i][0]])keep=0;     /* keep the current split while it holds */
     if(keep) for(i=0;i<3;i++){ c[i]=npfl[i]; for(k=0;k<c[i];k++)l[i][k]=pfl[i][c[i]-1-k]; }
-    else { for(k=3;k>=0;k--) if(used>>k&1){ if(n&&(n==3||pos[k]==pos[l[n-1][0]])&&(k||n>1)) l[n-1][c[n-1]++]=k; else { l[n][0]=k; c[n]=1; n++; } } }
+    else { s16 j; for(j=3;j>=0;j--) if(used>>(k=ord[j])&1){ if(n&&(n==3||pos[k]==pos[l[n-1][0]])&&(j||n>1)) l[n-1][c[n-1]++]=k; else { l[n][0]=k; c[n]=1; n++; } } }
     lused=used; for(g=0;g<3;g++){ s16 x=c[g]?pos[l[g][0]]&511:64; psx[g]=x<64?x+512:x; } }
   if(roz_needs_cpu())return 0;
   sky_visible();
   { static u8 osky; u8 same=osky==sky; osky=sky; for(i=0;i<3;i++){ if(npfl[i]!=c[i])same=0; npfl[i]=c[i]; for(k=0;k<c[i];k++){ u8 v=l[i][c[i]-1-k]; if(pfl[i][k]!=v)same=0; pfl[i][k]=v; } }
-    { static u16 bk; u8 lag=0; u16 b2=0; for(i=0;i<4;i++)b2=b2<<4|TCTL[24+i]&7; three=c[2]||sky; for(i=0;i<3;i++){ u16 m=c[i]?(TCTL[pfl[i][0]*4+3]+24)&511:0; if(m!=ypos[i]){ if(!i)lag=nframe&1; else if(lag&&same&&native==2)continue;      /* scrolling up or down redraws everything: the back every other time */
+    { static u16 bk,goal[3]; u8 lag=0; u16 b2=0; for(i=0;i<4;i++)b2=b2<<4|TCTL[24+i]&7; three=c[2]||sky; for(i=0;i<3;i++){ u16 m=c[i]?(TCTL[pfl[i][0]*4+3]+24)&511:0; if(i){ u8 mv=m!=goal[i]; goal[i]=m; if(mv&&native==2){ if(lag&&same)continue; m=(m+4)&0x1f8; } }     /* moving up or down redraws everything: the back in whole rows, every other time */
+        if(m!=ypos[i]){ if(!i)lag=nframe&1;
         ypos[i]=m; fine[i]=m&7; if(native==2)poison(i,0,29); } } if(b2!=bk){bk=b2;same=0;} }
     if(!same)newset=1; if(!same&&native==2){ { u16 r; for(r=0;r<28;r++){ if(!c[1])rowstate[1][r]=0; if(!c[2])rowstate[2][r]=0; } } if(sky)sky_poison(0,28); if(!c[1])clear_back(); if(!c[0])dmgfull[0]=dmgfull[1]=1; poison(0,0,29); poison(1,0,29); poison(2,0,29); compver++; } }
   return 1;
