@@ -50,6 +50,9 @@ void m68k_write_memory_16(unsigned a,unsigned v){ a&=0xffffff; if(a>=0xdff000&&a
 void m68k_write_memory_32(unsigned a,unsigned v){ m68k_write_memory_16(a,v>>16); m68k_write_memory_16(a+2,v&0xffff); }
 unsigned m68k_read_disassembler_8(unsigned a){return mem[a&0xffffff];} unsigned m68k_read_disassembler_16(unsigned a){a&=0xffffff;return mem[a]<<8|mem[a+1];} unsigned m68k_read_disassembler_32(unsigned a){return m68k_read_disassembler_16(a)<<16|m68k_read_disassembler_16(a+2);}
 static unsigned hist[64];static int hp;
+/* STAGE=n STAGEAT=k [CHECKP=c]: the k-th start goes to stage n, checkpoint c (0-based); in stage n (0-based); logs every stage change */
+static void stage_hook(unsigned pc){ if(pc==0x1f7e){ unsigned a=(m68k_get_reg(0,M68K_REG_A6)&0xffffff)+14; static int n; int g=mem[a]<<8|mem[a+1]; const char*e=getenv("STAGE"); if(e&&getenv("STAGEAT")&&n==atoi(getenv("STAGEAT"))){mem[a]=0;mem[a+1]=atoi(e); e=getenv("CHECKP"); if(e){mem[a+10]=0;mem[a+11]=atoi(e)*4;} } n++; printf("stage start #%d f%d object %06x stage %d -> %d\n",n,frame,a-14,g,mem[a+1]); } }
+
 void instr_hook(unsigned pc){ static int done; if(done)return; if(pc>=0x137b0&&pc<0x13920){ done=1; fprintf(stderr,"game exception handler %06x vbr %x, trail:",pc,m68k_get_reg(0,M68K_REG_VBR)); for(int i=0;i<24;i++)fprintf(stderr," %06x",hist[(hp-24+i)&63]); fprintf(stderr,"\n"); } hist[hp++&63]=pc; }
 static unsigned L(unsigned a){return m68k_read_disassembler_32(a);}
 static void load(const char*d,const char*f,unsigned a){ char p[500]; sprintf(p,"%s/%s",d,f); FILE*h=fopen(p,"rb"); if(!h){perror(p);exit(1);} fread(mem+a,1,0x1000000-a,h); fclose(h); }
@@ -75,7 +78,7 @@ int main(int c,char**v){ /* harness builddir outdir frames step cyclesPerFrame k
   sprintf(q,"%s/engine.sym",v[1]); h=fopen(q,"r"); unsigned a;char t,n[99]; while(fscanf(h,"%x %c %98s",&a,&t,n)==3){ if(!strcmp(n,"crash"))S_crash=a; if((t|32)=='t'&&ns<400){sym[ns].a=a;strncpy(sym[ns].n,n,39);ns++;} if(!strcmp(n,"idle_tick"))S_i1=a; if(!strcmp(n,"idle_flip"))S_i2=a; if(!strcmp(n,"native"))S_nat=a; if(!strcmp(n,"crashpc"))S_crashpc=a; if(!strcmp(n,"frames_drawn"))S_drawn=a; if(!strcmp(n,"keys"))S_ticks=a; } fclose(h);
   if(getenv("SNDWAV")){ wav=fopen(getenv("SNDWAV"),"wb"); fwrite(ln,1,44,wav); }
   if(getenv("SNDLOG"))sndf=fopen(getenv("SNDLOG"),"w"); if(getenv("WATCH"))sscanf(getenv("WATCH"),"%x-%x",&wa,&wb);
-  m68k_init(); m68k_set_cpu_type(M68K_CPU_TYPE_68020); m68k_pulse_reset(); if(getenv("TRAIL"))m68k_set_instr_hook_callback(instr_hook); m68k_set_reg(M68K_REG_SR,0x2700); m68k_set_reg(M68K_REG_PC,0x910000);
+  m68k_init(); m68k_set_cpu_type(M68K_CPU_TYPE_68020); m68k_pulse_reset(); m68k_set_instr_hook_callback(getenv("TRAIL")?instr_hook:stage_hook); m68k_set_reg(M68K_REG_SR,0x2700); m68k_set_reg(M68K_REG_PC,0x910000);
   long busy=0; unsigned last=0,shown=0;
   while(frame<end){ int k=0; while(k<cpf){ kbase=k; int d=m68k_execute(cpf-k<2000?cpf-k:2000); k+=d; unsigned pc=m68k_get_reg(0,M68K_REG_PC); { int b=0; for(int i=1;i<ns;i++) if(sym[i].a<=pc&&sym[i].a>sym[b].a)b=i; if(pc<0x900000)gamec[pc>=0x240000]+=d; else sym[b].c+=d; } if((pc>=S_i1&&pc<S_i1+14)||(pc>=S_i2&&pc<S_i2+8))break; } busy+=k; frame++; kbase=0; aud_run(frame*59605.0); if(!booted&&(intena&0x4000))booted=1;
     { const char*p=ks; int from,to,per,len,key; for(int i=0;i<128;i++)mem[S_ticks+i]=0; while(sscanf(p,"%d-%d/%d/%d:%x",&from,&to,&per,&len,&key)==5){ if(frame>=from&&frame<to&&(frame-from)%per<len)mem[S_ticks+key]=1; p=strchr(p,',');if(!p)break;p++; } }
