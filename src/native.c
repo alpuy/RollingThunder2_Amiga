@@ -56,7 +56,7 @@ static u8 nearest(Quant *z,u32 c,u32 *err){
 static u8 map_pen(u16 q,u16 p){                                       /* first use of a pen in a band */
   Quant *z=Q+q; u32 c=target_rgb(p),e; u8 s=nearest(z,c,&e);
   if(e>60&&z->n<15){ s=++z->n; z->rep[s]=p; z->rgb[s]=c; paltodo[0]=paltodo[1]=1; }
-  else if(e>z->tol){ z->flag=1; if(e>12000&&z->cool>6)z->cool=6; }
+  else if(e>z->tol){ z->flag=1; if(e>5000&&z->cool>4)z->cool=4; }
   set_map(q,p,s); return s;
 }
 /* choose the 15 colours of a band again from pen counts */
@@ -64,7 +64,7 @@ static u8 map_pen(u16 q,u16 p){                                       /* first u
 static u16 plist[1024]; static u16 npl;
 static inline void count(u16 p,u16 w){ if(!hist[p]){ if(npl>=1024)return; plist[npl++]=p; } hist[p]+=w; }
 static void choose(u16 q){
-  u32 *col=(u32*)0x99d000,*dd=(u32*)0x99e000; Quant *z=Q+q; u16 i,k,n=npl; u32 worst=3000;
+  u32 *col=(u32*)0x99d000,*dd=(u32*)0x99e000; Quant *z=Q+q; u16 i,k,n=npl; u32 worst=2000;
   for(i=0;i<n;i++){ u16 h=hist[plist[i]],r=1; col[i]=target_rgb(plist[i]); dd[i]=60000; while(r<40&&r*r<h)r++; hist[plist[i]]=r; }
   z->n=0;
   for(k=1;k<16&&n;k++){ u32 best=0; u16 b=0; u32 c;
@@ -75,7 +75,7 @@ static void choose(u16 q){
     else { t=TB(q>=BANDS,q>=BANDS?q-BANDS:q); k=2048; while(k--)*t++=0;
       if(q<BANDS){ t=(u32*)BOBT(q); k=1024; while(k--)*t++=0; bandver[q]++; } } }
   for(i=0;i<n;i++){ u32 e; set_map(q,plist[i],nearest(z,col[i],&e)); hist[plist[i]]=0; if(e>worst)worst=e; }
-  npl=0; z->tol=worst+(worst>>1); z->flag=0; z->cool=8<<z->runs; if(z->runs<5)z->runs++; paltodo[0]=paltodo[1]=1;
+  npl=0; z->tol=worst+(worst>>1); z->flag=0; z->cool=8<<z->runs; if(z->runs<3)z->runs++; paltodo[0]=paltodo[1]=1;
 }
 
 /* ---------- playfield cells ---------- */

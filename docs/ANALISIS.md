@@ -1,5 +1,7 @@
 # Rolling Thunder 2 (Namco System 2) → Amiga 1200: análisis
 
+> Notas del análisis inicial. El plan de reubicar el programa principal se descartó: se ejecuta en `$0`. Ver README.md.
+
 Estado: **solo análisis estático**. Todavía no hay ejecutable de Amiga ni pruebas en emulador.
 
 ## CPU
