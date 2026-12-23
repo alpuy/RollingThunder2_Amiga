@@ -293,7 +293,7 @@ void engine_frame(void){
   { static u8 set; if(W16(0x1001b2)==0x18&&W16(0x1001be)<=2&&!set&&W16(0x100000)){ *(volatile u16*)0x1001c0=STAGE; *(volatile u16*)0x1001ca=CHECKP*4; } }
 #endif
   static u8 skipped;
-  if((s32)(ticks-done)<=1 || ++skipped>6){                 /* on time, or too many game steps without a picture */
+  if((s32)(ticks-done)<=1 || ++skipped>9){                 /* on time, or too many game steps without a picture */
     skipped=0;
     if(native_setup()){
       if(!native) native_enter();

@@ -29,11 +29,12 @@ static unsigned short cr[256]; static unsigned cop1; static long blitw;
 #define R16(a) (mem[(a)&0x1ffffe]<<8|mem[((a)&0x1ffffe)+1])
 #define R32(r) ((cr[(r)/2]<<16|cr[(r)/2+1])&0x1fffff)
 static void blit(void){ unsigned c0=cr[0x20],c1=cr[0x21],A=R32(0x50),B=R32(0x4c),C=R32(0x48),D=R32(0x54),w=cr[0x2c]&63,h=cr[0x2c]>>6,pa=0,pb=0; if(!w)w=64;if(!h)h=1024; int sa=c0>>12,sb=c1>>12;
-  if(c1&1||c1&2)fprintf(stderr,"blit mode %x\n",c1); { int n=(c0>>8&1)+(c0>>9&1)+(c0>>10&1)+(c0>>11&1); blitw+=w*h*n; if(NOW<blitend&&slow)fprintf(stderr,"f%d blitter restarted while busy\n",frame); blitend=NOW+w*h*(n<2?2:n)*1.15; blitpend=1; }
-  for(unsigned y=0;y<h;y++){ for(unsigned x=0;x<w;x++){ unsigned a=0,b=0,c=0,d=0; if(c0&0x800){a=R16(A);A+=2;} if(!x)a&=cr[0x22]; if(x==w-1)a&=cr[0x23]; if(c0&0x400){b=R16(B);B+=2;} if(c0&0x200){c=R16(C);C+=2;}
+  if(c1&1)fprintf(stderr,"blit mode %x\n",c1); { int n=(c0>>8&1)+(c0>>9&1)+(c0>>10&1)+(c0>>11&1); blitw+=w*h*n; if(NOW<blitend&&slow)fprintf(stderr,"f%d blitter restarted while busy\n",frame); blitend=NOW+w*h*(n<2?2:n)*1.15; blitpend=1; }
+  int st=c1&2?-2:2,ms=c1&2?-1:1;
+  for(unsigned y=0;y<h;y++){ for(unsigned x=0;x<w;x++){ unsigned a=0,b=0,c=0,d=0; if(c0&0x800){a=R16(A);A+=st;} if(!x)a&=cr[0x22]; if(x==w-1)a&=cr[0x23]; if(c0&0x400){b=R16(B);B+=st;} if(c0&0x200){c=R16(C);C+=st;}
       unsigned aa=((pa<<16|a)>>sa)&0xffff,bb=((pb<<16|b)>>sb)&0xffff; pa=a;pb=b; for(int m=0;m<8;m++)if(c0>>m&1)d|=(m&4?aa:~aa)&(m&2?bb:~bb)&(m&1?c:~c);
-      if(c0&0x100){ if(D<0x40000||(D+1>=0x100000&&D<0x110000)||D>=0x1e6800)oops("BLIT",D,d); mem[D]=d>>8;mem[D+1]=d; D+=2; } }
-    if(c0&0x800)A+=(short)cr[0x32]; if(c0&0x400)B+=(short)cr[0x31]; if(c0&0x200)C+=(short)cr[0x30]; if(c0&0x100)D+=(short)cr[0x33]; } }
+      if(c0&0x100){ if(D<0x40000||(D+1>=0x100000&&D<0x110000)||D>=0x1e6800)oops("BLIT",D,d); mem[D]=d>>8;mem[D+1]=d; D+=st; } }
+    if(c0&0x800)A+=ms*(short)cr[0x32]; if(c0&0x400)B+=ms*(short)cr[0x31]; if(c0&0x200)C+=ms*(short)cr[0x30]; if(c0&0x100)D+=ms*(short)cr[0x33]; } }
 /* Paula: four channels, written to a stereo WAV when SNDWAV is set. Time runs 59605 colour clocks per frame. */
 static long kbase; static double at; static FILE*wav; static long wavn; static struct{ int on,first,byte; unsigned p,n; double left; } au[4];
 static double cck(void){ double k=(kbase+m68k_cycles_run())/4.0; return frame*59605.0+(k>59604?59604:k); }

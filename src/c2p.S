@@ -308,3 +308,49 @@ put_cells:
 	dbra	%d7,1b
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
+
+| u32 tile_conv(u8 *pixels, u32 *pen_table, u32 *out, u8 *mask, u32 row): converts rows row..7 of an 8x8 tile, one byte per
+| plane; returns the first row that has a pen without a colour yet, or 8
+	.globl	tile_conv
+	.type	tile_conv,@function
+	.macro	PX2
+	add.l	%d1,%d1
+	move.b	(%a0)+,%d0
+	or.l	(%a1,%d0.l*4),%d1
+	add.l	%d1,%d1
+	move.b	(%a0)+,%d2
+	or.l	(%a1,%d2.l*4),%d1
+	.endm
+tile_conv:
+	movem.l	%d2-%d5/%a2-%a3,-(%sp)
+	movem.l	28(%sp),%a0-%a3
+	move.l	44(%sp),%d3
+	moveq	#0,%d0
+	moveq	#0,%d2
+	add.l	%d3,%a3
+	lea	(%a0,%d3.l*8),%a0
+	lea	(%a2,%d3.l*4),%a2
+1:	move.b	(%a0)+,%d0
+	move.l	(%a1,%d0.l*4),%d1
+	add.l	%d1,%d1
+	move.b	(%a0)+,%d2
+	or.l	(%a1,%d2.l*4),%d1
+	PX2
+	PX2
+	PX2
+	move.l	%d1,(%a2)+
+	move.l	%d1,%d4
+	swap	%d4
+	or.l	%d1,%d4
+	move.w	%d4,%d5
+	lsr.w	#8,%d5
+	or.b	%d5,%d4
+	not.b	%d4
+	and.b	(%a3)+,%d4
+	bne.s	2f
+	addq.l	#1,%d3
+	cmp.w	#8,%d3
+	bne.s	1b
+2:	move.l	%d3,%d0
+	movem.l	(%sp)+,%d2-%d5/%a2-%a3
+	rts
