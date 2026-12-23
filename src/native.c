@@ -418,9 +418,39 @@ static void roz_cells(Obj *o,u16 slot,s16 y0,s16 y1,u8 all0){          /* (re)dr
           z=acc|acc>>16; if((u8)(z|z>>8)==0xff)kk=0xff; else for(acc=x=0;x<8;x++){ u8 q=g[x],v; acc+=acc; kk+=kk; if(q!=255){ v=t[q]; if(!v)v=map_pen(SL[y>>4],(o->bank&15)<<8|q); acc|=spread[v]; kk|=1; } } }
         d[0]=acc>>24; d[10]=acc>>16; d[20]=acc>>8; d[30]=acc; e[0]=e[10]=e[20]=e[30]=kk; } } }
 }
+/* What the front tiles hide of a blitter object: one bit per pixel, 64 a row. 0 nothing, 1 a part, 2 all of it */
+#define cov ((u32(*)[2])F(0x9a7b00))
+static u32 maskp;
+#define MASKS  0x071000                                                 /* masks of the objects cut in this picture */
+#define MASKSE 0x078000
+static __attribute__((noinline)) u8 hidden(Obj *o,s16 y0,s16 y1){
+  u16 *map[4],my=map_row(0),n=0,i,k,W=o->W; u8 *cls=CLS; s16 fy=fine[0],lr=fy?28:27,sx=psx[0]+o->x,r,c0=sx>>3,nc=((sx+W-1)>>3)-c0+1,yy; u8 sh=sx&7,any=0,all=1;
+  u32 e0=W>=32?0xffffffff:~(0xffffffffUL>>W),e1=W>=64?0xffffffff:W>32?~(0xffffffffUL>>(W-32)):0;
+  for(i=npfl[0];i;i--){ u16 l=pfl[0][i-1]; if((TCTL[16+l]&7)>o->pri)map[n++]=VRAM+((u32)l<<12); }
+  if(!n)return 0;
+  for(r=(y0+fy)>>3;r<=(y1-1+fy)>>3;r++){ u32 c0m[9],c1m[9],lb[8][3],o1=0,a1=0xffffffff; u16 row=((my+r)&63)*64,c; s16 ya=r*8-fy-o->y,ka=y0-o->y-ya,kb=y1-o->y-ya; if(ka<0)ka=0; if(kb>8)kb=8;
+    if(r>lr)a1=0; else for(c=0;c<nc;c++){ u16 o2=row+((c0+c)&63); u32 m0=0,m1=0; for(i=0;i<n;i++){ u16 code=map[i][o2]; u8 z=cls[code]; if(z==1){ m0=m1=0xffffffff; break; } if(z){ u32 *m=(u32*)(SHA+(u32)code*8); m0|=m[0]; m1|=m[1]; } }
+      c0m[c]=m0; c1m[c]=m1; o1|=m0|m1; a1&=m0&m1; }
+    if(!o1||a1==0xffffffff){ if(o1)any=1; else all=0; for(yy=ya+ka;yy<ya+kb;yy++)cov[yy][0]=cov[yy][1]=o1?a1:0; continue; }
+    { u8 *q=(u8*)lb; for(k=0;k<8;k++)lb[k][0]=lb[k][1]=lb[k][2]=0;
+      for(c=0;c<nc;c++,q++){ u32 v=c0m[c]; if(v){ q[36]=v; v>>=8; q[24]=v; v>>=8; q[12]=v; q[0]=v>>8; } v=c1m[c]; if(v){ q[84]=v; v>>=8; q[72]=v; v>>=8; q[60]=v; q[48]=v>>8; } } }
+    for(k=ka;k<kb;k++){ u32 a=lb[k][0],d=lb[k][1]; if(sh){ a=a<<sh|d>>(32-sh); d=d<<sh|lb[k][2]>>(32-sh); } cov[ya+k][0]=a; cov[ya+k][1]=d; if((a&e0)|(d&e1))any=1; if((~a&e0)|(~d&e1))all=0; } }
+  return any?all?2:1:0;
+}
+static void bob_cut(Obj *o,u8 b,s16 y0,s16 y1,u16 wd,u32 a,u32 m){       /* draw the part that is not hidden: own mask, a plane at a time */
+  u16 rb=(wd+1)*2,h,fw,lw,n,st,p,x=psx[0]+o->x; s16 t=y1,e=0,yy; u32 o0=0,o1=0,*c,*q,d; u8 *z=(u8*)m;
+  for(yy=y0,c=cov[y0-o->y];yy<y1;yy++,c+=2,z+=rb*4){ u32 u=((u32*)z)[0]&~c[0],v=wd>2?((u32*)z)[1]&~c[1]:0; c[0]=u; c[1]=v; if(u|v){ if(t==y1)t=yy; e=yy+1; o0|=u; o1|=v; } }
+  if(!e)return; h=e-t;
+  fw=o0?o0>>16?0:1:o1>>16?2:3; lw=o1?(u16)o1?3:2:(u16)o0?1:0; n=lw-fw+2; st=(n+1)>>1;
+  if(maskp+(u32)h*st*4>MASKSE){ blit_wait(); maskp=MASKS; }
+  q=(u32*)maskp; c=cov[t-o->y]; for(p=h;p;p--,c+=2){ u32 u=c[0],v=c[1]; if(fw&2){u=v;v=0;} if(fw&1){u=u<<16|v>>16;v<<=16;} *q++=u; if(st>1)*q++=v; if(st>2)*q++=0; }
+  a+=(u32)(t-y0)*rb*4+fw*2; d=(u32)t*LINE+((s16)x>>4)*2+fw*2; x=(x&15)<<12;
+  for(p=0;p<4;p++) blit(0x0fca|x,x,maskp,st*4-n*2,a+p*rb,rb*4-n*2,BUF(b)+d+p*RB,LINE-n*2,BUF(b)+d+p*RB,LINE-n*2,h<<6|n);
+  maskp=(u32)q; damage(b,d,n,h*4);
+}
 static __attribute__((noinline)) void bob_draw(Obj *o,u8 b){
   s16 y0=o->y<0?0:o->y,y1=o->y+o->H>224?224:o->y+o->H,yy; u16 h=y1-y0,wd=(o->W+15)>>4,i,lo,hi; u8 big=o->W>32||o->H>32; Bob *z,*f=0;
-  u32 k1=(u32)o->b<<16|(u8)o->y<<8|(o->hw==2?0x88|(o->bank&7):o->bank<<4|(o->a?1:0)),k2=(u32)(o->W<<8|o->H)<<16|(o->y<0)|(o->hw&2)<<1,a,m,d; u32 sz; u16 bobver=0;
+  u32 k1=(u32)o->b<<16|(u8)o->y<<8|(o->hw==2?0x88|(o->bank&7):o->bank<<4|(o->a?1:0)),k2=(u32)(o->W<<8|o->H)<<16|(o->y<0)|(o->hw&2)<<1,a,m,d; u32 sz; u16 bobver=0; u8 hid=hidden(o,y0,y1); if(hid==2)return;
   for(i=y0>>4;i<=(y1-1)>>4;i++)bobver=bobver*7+bandver[SL[i]];
   if(o->hw==2)bobver=0;
   lo=big?NSM:0; hi=big?NSM+NLG:NSM;
@@ -438,17 +468,9 @@ static __attribute__((noinline)) void bob_draw(Obj *o,u8 b){
   else if(o->hw==2) roz_cells(o,i-NSM,y0,y1,0);
 ready:
   z->used=nframe; i=z-bobs; a=big?BOBLG+(u32)(i-NSM)*5120:BOBSM+(u32)i*1536; sz=(u32)(wd+1)*8*h; m=a+sz;
+  if(hid){ bob_cut(o,b,y0,y1,wd,a,m); return; }
   { u16 x=psx[0]+o->x; d=(u32)y0*LINE+(x>>4)*2; blit_bob(a,m,BUF(b)+d,wd+1,h*4,x&15,0); damage(b,d,wd+1,h*4); }
 }
-static __attribute__((noinline)) void uncover(Obj *o,u8 b){                                     /* put back front tiles above a blitter object */
-  u16 i,k,e,my=map_row(0); s16 sx=psx[0]+o->x,r,c,fy=fine[0],lr=fy?28:27; u8 waited=0;
-  for(i=0;i<npfl[0];i++){ u16 l=pfl[0][i]; if((TCTL[16+l]&7)<=o->pri)continue;
-    for(r=(o->y+fy)>>3;r<=(o->y+fy+o->H-1)>>3;r++){ if(r<0||r>lr)continue; for(c=sx>>3;c<=(sx+o->W-1)>>3;c++){
-      u16 code=VRAM[((u32)l<<12)+((my+r)&63)*64+(c&63)]; u8 *m,*s,*d; u32 of; if(!CLS[code]||c<0||c>=RB)continue;
-      if(!waited){blit_wait();waited=1;} m=SHA+(u32)code*8; { s16 t=r*8-fy; k=t<0?-t:0; e=t>216?224-t:8; of=(u32)(u16)(t+k)*LINE+c; } s=(u8*)CLEAN+of; d=(u8*)BUF(b)+of;
-      for(;k<e;k++){ u8 w=m[k]; u16 p; for(p=0;p<4;p++,s+=RB,d+=RB) *d=(*d&~w)|(*s&w); } } } }
-}
-
 /* status text: fixed layer 5, one masked strip per text row in use */
 static __attribute__((noinline)) void hud(u8 b){
   u16 *v=VRAM+0x4408,*s=hudshadow,r,c,y,bank=TCTL[29]&7;
@@ -645,6 +667,6 @@ static void render_native(u8 b){
     check(b);
 #endif
   } update_cells(0); restore(b);
-  for(p=0;p<8;p++){ for(i=0;i<nobj;i++) if(obj[i].hw!=1&&obj[i].pri==p)bob_draw(obj+i,b); for(i=0;i<nobj;i++) if(obj[i].hw!=1&&obj[i].pri==p)uncover(obj+i,b); }
+  maskp=MASKS; for(p=0;p<8;p++) for(i=0;i<nobj;i++) if(obj[i].hw!=1&&obj[i].pri==p)bob_draw(obj+i,b);
   hud(b); hw_sprites(b); native_palette(b); backdrop(b); native_scroll(b); meter(b);
 }
