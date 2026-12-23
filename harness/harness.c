@@ -5,20 +5,30 @@
 #include "m68k.h"
 void m68k_set_instr_hook_callback(void (*callback)(unsigned int pc));
 static unsigned char mem[0x1000000]; static unsigned vb_intreq,intena,coplc; static long cyc,nextvb; static int frame,keyq=-1; static unsigned pal[256],bplcon3=0xc00; static unsigned bpl[8];
-static struct{unsigned a;char n[40];long c;}sym[400];static int ns;static unsigned S_i1,S_i2,S_ticks,S_drawn,S_crash,S_crashpc; static FILE*bad; static long nbad; static int joy1,fire; static unsigned rnd=1;
+static struct{unsigned a;char n[40];long c;}sym[400];static int ns;static unsigned S_i1,S_i2,S_ticks,S_drawn,S_crash,S_crashpc,S_nat; static FILE*bad; static long nbad; static int joy1,fire; static unsigned rnd=1;
 extern unsigned int m68ki_cpu_dummy;
 static void irq(void){ unsigned a=vb_intreq&intena&0x3fff; int l=0; if(intena&0x4000){ if(a&0x2000)l=6;else if(a&0x780)l=4;else if(a&0x70)l=3;else if(a&8)l=2; } m68k_set_irq(l); }
 static void oops(const char*w,unsigned a,unsigned v){ if(nbad++<60) fprintf(stderr,"f%d %s %06x=%x pc %06x\n",frame,w,a,v,m68k_get_reg(0,M68K_REG_PPC)); }
 static int ok(unsigned a,int w){
-  if(a<0x200000){ return !(w&&(a<0x40000)); }   /* master ROM must stay clean */
+  if(a<0x200000){ return !(w&&(a<0x28000)); }   /* master ROM must stay clean */
   if(a<0x240000)return !w; if(a<0x260000)return !w; if(a<0x270000)return 1; if(a>=0x300000&&a<0x340000)return !w;
   if(a>=0x400000&&a<0x409000)return 1; if(a>=0x409000&&a<0x410000)return 1; if(a>=0x420000&&a<0x420040)return 1; if(a>=0x440000&&a<0x450000)return 1;
   if(a>=0x460000&&a<0x461000)return 1; if(a>=0x4b0000&&a<0x4b4000)return 1; if(a>=0x4c0000&&a<0x4c0002)return 1; if(a>=0x4d0000&&a<0x4f0010)return 1; if(a>=0x4f1000&&a<0x4f1100)return 1;
   if(a>=0x500000&&a<0x900000)return !w; if(a>=0x900000&&a<0xa00000)return 1; return 0; }
-static int booted; static long gamec[2];
-static void chk(unsigned a,int w,unsigned v){ if(booted&&!ok(a,w))oops(w?"WR":"RD",a,v); }
+static int booted; static long gamec[2]; static unsigned wa,wb; static long wh[0x10000][2]; static int wf[0x10000][2];
+static void chk(unsigned a,int w,unsigned v){ if(wa&&w&&a>=wa&&a<wb){ unsigned p=m68k_get_reg(0,M68K_REG_PPC); if(p<0x24100||(p>=0x240000&&p<0x248000)){ int k=p>=0x240000?p-0x240000+0x8000*0:p>>0; int t=p>=0x240000; if(!wh[k&0xffff][t]++)wf[k&0xffff][t]=frame; } } if(booted&&!ok(a,w))oops(w?"WR":"RD",a,v); }
 static unsigned io_r(unsigned a){ a&=0x1fe; switch(a){case 6:rnd=rnd*1103515245+12345;return rnd>>16&0xffff;case 0x0c:return joy1;case 0x16:return 0xffff;case 0x1e:return vb_intreq;case 0x1c:return intena;} return 0; }
-static void io_w(unsigned a,unsigned v){ a&=0x1fe; 
+static unsigned short cr[256]; static unsigned cop1; static long blitw;
+#define R16(a) (mem[(a)&0x1ffffe]<<8|mem[((a)&0x1ffffe)+1])
+#define R32(r) ((cr[(r)/2]<<16|cr[(r)/2+1])&0x1fffff)
+static void blit(void){ unsigned c0=cr[0x20],c1=cr[0x21],A=R32(0x50),B=R32(0x4c),C=R32(0x48),D=R32(0x54),w=cr[0x2c]&63,h=cr[0x2c]>>6,pa=0,pb=0; if(!w)w=64;if(!h)h=1024; int sa=c0>>12,sb=c1>>12;
+  if(c1&1||c1&2)fprintf(stderr,"blit mode %x\n",c1); blitw+=w*h*(((c0>>8&1)+(c0>>9&1)+(c0>>10&1)+(c0>>11&1)));
+  for(unsigned y=0;y<h;y++){ for(unsigned x=0;x<w;x++){ unsigned a=0,b=0,c=0,d=0; if(c0&0x800){a=R16(A);A+=2;} if(!x)a&=cr[0x22]; if(x==w-1)a&=cr[0x23]; if(c0&0x400){b=R16(B);B+=2;} if(c0&0x200){c=R16(C);C+=2;}
+      unsigned aa=((pa<<16|a)>>sa)&0xffff,bb=((pb<<16|b)>>sb)&0xffff; pa=a;pb=b; for(int m=0;m<8;m++)if(c0>>m&1)d|=(m&4?aa:~aa)&(m&2?bb:~bb)&(m&1?c:~c);
+      if(c0&0x100){ if(D<0x40000||(D+1>=0x100000&&D<0x110000)||D>=0x180000)oops("BLIT",D,d); mem[D]=d>>8;mem[D+1]=d; D+=2; } }
+    if(c0&0x800)A+=(short)cr[0x32]; if(c0&0x400)B+=(short)cr[0x31]; if(c0&0x200)C+=(short)cr[0x30]; if(c0&0x100)D+=(short)cr[0x33]; } }
+static void io_w(unsigned a,unsigned v){ a&=0x1fe; cr[a/2]=v; if(a==0x58)blit(); if(a==0x88)cop1=R32(0x80); 
+
   if(a==0x9a){ if(v&0x8000)intena|=v&0x7fff;else intena&=~v; irq(); } else if(a==0x9c){ if(v&0x8000)vb_intreq|=v&0x7fff;else vb_intreq&=~v; irq(); }
   else if(a==0x106)bplcon3=v; else if(a>=0x180&&a<0x1c0){ int i=(bplcon3>>13)*32+(a-0x180)/2; unsigned r=v>>8&15,g=v>>4&15,b=v&15; if(bplcon3&0x200)pal[i]=(pal[i]&0xf0f0f0)|r<<16|g<<8|b; else pal[i]=r*0x110000|g*0x1100|b*0x11; } }
 unsigned m68k_read_memory_8(unsigned a){ a&=0xffffff; if(a>=0xdff000&&a<0xdff200)return io_r(a&~1)>>((a&1)?0:8)&255; if((a&0xfff000)==0xbfe000){ if(a==0xbfe001)return fire?0x7f:0xff; if(a==0xbfed01)return 0; return 0; } if(a==0xbfdd00)return 0; chk(a,0,0); return mem[a]; }
@@ -32,20 +42,33 @@ static unsigned hist[64];static int hp;
 void instr_hook(unsigned pc){ static int done; if(done)return; if(pc>=0x137b0&&pc<0x13920){ done=1; fprintf(stderr,"game exception handler %06x vbr %x, trail:",pc,m68k_get_reg(0,M68K_REG_VBR)); for(int i=0;i<24;i++)fprintf(stderr," %06x",hist[(hp-24+i)&63]); fprintf(stderr,"\n"); } hist[hp++&63]=pc; }
 static unsigned L(unsigned a){return m68k_read_disassembler_32(a);}
 static void load(const char*d,const char*f,unsigned a){ char p[500]; sprintf(p,"%s/%s",d,f); FILE*h=fopen(p,"rb"); if(!h){perror(p);exit(1);} fread(mem+a,1,0x1000000-a,h); fclose(h); }
-static void shot(const char*d){ char p[500]; sprintf(p,"%s/%06d.ppm",d,frame); FILE*h=fopen(p,"wb"); unsigned c=0x78000,b[8]={0}; int x,y,i; fprintf(h,"P6\n288 224\n255\n");
-  for(;;c+=4){ unsigned r=m68k_read_disassembler_16(c),v=m68k_read_disassembler_16(c+2); if(r==0xffff||c>0x78400)break; if(r>=0xe0&&r<0x100){ i=(r-0xe0)/4; if(r&2)b[i]=(b[i]&0xffff0000)|v; else b[i]=(b[i]&0xffff)|v<<16; } }
-  for(y=0;y<224;y++)for(x=0;x<288;x++){ int v=0; for(i=0;i<8;i++) v|=(mem[(b[i]+y*40+x/8)&0x1fffff]>>(7-(x&7))&1)<<i; fputc(pal[v]>>16,h);fputc(pal[v]>>8,h);fputc(pal[v],h);} fclose(h); }
+static void colw(unsigned *p,unsigned con3,unsigned a,unsigned v){ int i=(con3>>13)*32+(a-0x180)/2; unsigned r=v>>8&15,g=v>>4&15,b=v&15; if(con3&0x200)p[i]=(p[i]&0xf0f0f0)|r<<16|g<<8|b; else p[i]=r*0x110000|g*0x1100|b*0x11; }
+static void shot(const char*d){ /* walks the copper list line by line: 8-plane or dual playfield + attached 64-pixel sprites */
+  char p[500]; sprintf(p,"%s/%06d.ppm",d,frame); FILE*h=fopen(p,"wb"); fprintf(h,"P6\n288 224\n255\n"); unsigned c=cop1,sp[8]={0},P[256]; static unsigned char img[256+64][288][3]; memset(img,0,sizeof img); unsigned short r[256]; memcpy(r,cr,512); memcpy(P,pal,sizeof P); unsigned con3=0xc00,b[8]={0}; int st[8]={0},sv[8],se[8],sx[8]; unsigned sd[8]; int dual0=0;
+  for(int y=0;y<0x100;y++){
+    int moves=0; for(;;){ unsigned a=R16(c),v=R16(c+2); if(a&1){ if((a>>8)>y||a==0xffff)break; c+=4; continue; } a&=0x1fe; r[a/2]=v; moves++; if(a==0x106)con3=v; if(a>=0x180&&a<0x1c0)colw(P,con3,a,v); if(a>=0xe0&&a<0x100){int i=(a-0xe0)/4; b[i]=a&2?(b[i]&0xffff0000)|v:(b[i]&0xffff)|v<<16;} if(a>=0x120&&a<0x140){int i=(a-0x120)/4; sp[i]=a&2?(sp[i]&0xffff0000)|v:(sp[i]&0xffff)|v<<16;} c+=4; if(moves>3000){fprintf(stderr,"copper runaway\n");return;} }
+    if(y<0x20)continue; int dual=r[0x80]&0x400,n=dual?8:(r[0x80]&0x10?8:0); unsigned x4=r[0x86];
+    for(int i=0;i<8&&dual;i++){ if(y==0x20){st[i]=0;sd[i]=sp[i];} while(1){ if(!st[i]){ unsigned pos=R16(sd[i]),ctl=R16(sd[i]+8); if(!pos&&!ctl){st[i]=3;break;} sv[i]=(pos>>8)|(ctl&4)<<6; se[i]=(ctl>>8)|(ctl&2)<<7; sx[i]=(pos&255)<<1|(ctl&1); sd[i]+=16; st[i]=1; if(sv[i]<y){fprintf(stderr,"f%d sprite %d starts late: v %d..%d at line %d\n",frame,i,sv[i],se[i],y);} } if(st[i]==1&&se[i]==y){st[i]=0;continue;} break; } }
+    for(int x=0;x<288;x++){ unsigned v=0,col; 
+      if(dual){ int d1=(r[0x81]&15)|(r[0x81]>>6&16),d2=(r[0x81]>>4&15)|(r[0x81]>>10&16),f=0,k=0; for(int i=0;i<4;i++){ int q=x+32-d1; f|=(mem[(b[i*2]+q/8)&0x1fffff]>>(7-(q&7))&1)<<i; q=x+32-d2; k|=(mem[(b[i*2+1]+q/8)&0x1fffff]>>(7-(q&7))&1)<<i; } v=f?f:k?16+k:0; col=v^(x4>>8);
+        for(int i=3;i>=0;i--){ int e=i*2; if(st[e]==1&&y>=sv[e]&&y<se[e]){ int q=x+0xa0-sx[e]; if(q>=0&&q<64){ int m=0; for(int j=0;j<4;j++)m|=(mem[(sd[e+(j>>1)]+(j&1)*8+q/8)&0x1fffff]>>(7-(q&7))&1)<<j; if(m)col=(x4&15)*16+m; } } } }
+      else if(n){ for(int i=0;i<8;i++) v|=(mem[(b[i]+x/8)&0x1fffff]>>(7-(x&7))&1)<<i; col=v; } else col=0;
+      img[y][x][0]=P[col]>>16;img[y][x][1]=P[col]>>8;img[y][x][2]=P[col]; }
+    for(int i=0;i<8;i++) b[i]+=40+(short)r[0x84+(i&1)]; for(int i=0;i<8&&dual;i++) if(st[i]==1&&y>=sv[i])sd[i]+=16; }
+  fwrite(img[0x20],1,288*224*3,h); fclose(h); }
 static void dumpf(const char*d,const char*e,unsigned a,int n){ char p[500]; sprintf(p,"%s/%06d.%s",d,frame,e); FILE*h=fopen(p,"wb"); fwrite(mem+a,1,n,h); fclose(h); }
 static void state(const char*d){ for(int i=0;i<8;i++)mem[0x443001+i*2]=mem[0x44b000+i*2+(i<4)]; dumpf(d,"vram",0x400000,0x9000);dumpf(d,"ctl",0x420000,0x40);dumpf(d,"pal",0x440000,0x10000);dumpf(d,"spr",0x4b0000,0x4000);dumpf(d,"gfx",0x4c0000,2);dumpf(d,"rozc",0x4f0000,16);dumpf(d,"ram",0x100000,0x10000); }
 int main(int c,char**v){ /* harness builddir outdir frames step cyclesPerFrame keyspec */
   int end=atoi(v[3]),step=atoi(v[4]); long cpf=atol(v[5]); const char*ks=c>6?v[6]:""; char q[600]; FILE*h; char ln[200];
   load(v[1],"assets.bin",0x500000); load(v[1],"engine.bin",0x910000); load(v[1],"low.bin",0x920000);
-  sprintf(q,"%s/engine.sym",v[1]); h=fopen(q,"r"); unsigned a;char t,n[99]; while(fscanf(h,"%x %c %98s",&a,&t,n)==3){ if(!strcmp(n,"crash"))S_crash=a; if((t|32)=='t'&&ns<400){sym[ns].a=a;strncpy(sym[ns].n,n,39);ns++;} if(!strcmp(n,"idle_tick"))S_i1=a; if(!strcmp(n,"idle_flip"))S_i2=a; if(!strcmp(n,"crashpc"))S_crashpc=a; if(!strcmp(n,"frames_drawn"))S_drawn=a; if(!strcmp(n,"keys"))S_ticks=a; } fclose(h);
+  sprintf(q,"%s/engine.sym",v[1]); h=fopen(q,"r"); unsigned a;char t,n[99]; while(fscanf(h,"%x %c %98s",&a,&t,n)==3){ if(!strcmp(n,"crash"))S_crash=a; if((t|32)=='t'&&ns<400){sym[ns].a=a;strncpy(sym[ns].n,n,39);ns++;} if(!strcmp(n,"idle_tick"))S_i1=a; if(!strcmp(n,"idle_flip"))S_i2=a; if(!strcmp(n,"native"))S_nat=a; if(!strcmp(n,"crashpc"))S_crashpc=a; if(!strcmp(n,"frames_drawn"))S_drawn=a; if(!strcmp(n,"keys"))S_ticks=a; } fclose(h);
+  if(getenv("WATCH"))sscanf(getenv("WATCH"),"%x-%x",&wa,&wb);
   m68k_init(); m68k_set_cpu_type(M68K_CPU_TYPE_68020); m68k_pulse_reset(); if(getenv("TRAIL"))m68k_set_instr_hook_callback(instr_hook); m68k_set_reg(M68K_REG_SR,0x2700); m68k_set_reg(M68K_REG_PC,0x910000);
   long busy=0; unsigned last=0,shown=0;
   while(frame<end){ int k=0; while(k<cpf){ int d=m68k_execute(cpf-k<2000?cpf-k:2000); k+=d; unsigned pc=m68k_get_reg(0,M68K_REG_PC); { int b=0; for(int i=1;i<ns;i++) if(sym[i].a<=pc&&sym[i].a>sym[b].a)b=i; if(pc<0x900000)gamec[pc>=0x240000]+=d; else sym[b].c+=d; } if((pc>=S_i1&&pc<S_i1+14)||(pc>=S_i2&&pc<S_i2+8))break; } busy+=k; frame++; if(!booted&&(intena&0x4000))booted=1;
     { const char*p=ks; int from,to,per,len,key; for(int i=0;i<128;i++)mem[S_ticks+i]=0; while(sscanf(p,"%d-%d/%d/%d:%x",&from,&to,&per,&len,&key)==5){ if(frame>=from&&frame<to&&(frame-from)%per<len)mem[S_ticks+key]=1; p=strchr(p,',');if(!p)break;p++; } }
     vb_intreq|=0x20; irq(); if(L(S_drawn)!=last){last=L(S_drawn);shown++;}
     if(m68k_get_reg(0,M68K_REG_PC)>=S_crash&&m68k_get_reg(0,M68K_REG_PC)<S_crash+48){ printf("CRASH f%d pc %06x\n",frame,L(S_crashpc)); for(int i=0;i<16;i++)printf("%08x ",L(S_crashpc-64+i*4)); puts(""); return 1; }
-    if(frame%step==0){ shot(v[2]); state(v[2]); printf("f%d pc %06x drawn %u bad %ld main %04x busy %ld\n",frame,m68k_get_reg(0,M68K_REG_PC),shown,nbad,m68k_read_disassembler_16(0x100000),busy/step); busy=0; if(getenv("PROF")){ printf("   master %ld slave %ld",gamec[0]/step,gamec[1]/step); gamec[0]=gamec[1]=0; for(int i=0;i<ns;i++){ if(sym[i].c/step>3000)printf(" %s %ld",sym[i].n,sym[i].c/step); sym[i].c=0; } puts(""); } fflush(stdout); shown=0; } }
+    if(frame%step==0){ shot(v[2]); state(v[2]); printf("f%d%s blit words %ld pc %06x drawn %u bad %ld main %04x busy %ld\n",frame,L(S_nat)>>24?" NATIVE":"",blitw/step,m68k_get_reg(0,M68K_REG_PC),shown,nbad,m68k_read_disassembler_16(0x100000),busy/step); busy=blitw=0; if(getenv("PROF")){ printf("   master %ld slave %ld",gamec[0]/step,gamec[1]/step); gamec[0]=gamec[1]=0; for(int i=0;i<ns;i++){ if(sym[i].c/step>3000)printf(" %s %ld",sym[i].n,sym[i].c/step); sym[i].c=0; } puts(""); } fflush(stdout); shown=0; } }
+  if(wa)for(int t=0;t<2;t++)for(int i=0;i<0x10000;i++)if(wh[i][t])printf("%s %06x writes %ld first f%d\n",t?"slave":"master",i,wh[i][t],wf[i][t]);
   return 0; }

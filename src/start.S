@@ -90,7 +90,7 @@ cache_on:
 
 | ---- hooks patched into the game ----
 	.text
-	.globl	hook_boot,hook_frame,hook_slave,hook_roz,hook_sndcmd
+	.globl	hook_boot,hook_frame,hook_slave,hook_roz,hook_sndcmd,hook_pal
 | run C on the engine stack, keeping every game register
 	.macro	CCALL f
 	movem.l	%d0-%d7/%a0-%a6,-(%sp)
@@ -112,6 +112,23 @@ hook_roz:
 	st	roz_dirty
 	lea	0x4d0000,%a1
 	rts
+| palette upload of one 256-pen bank: %a0 = colours after fading, %a1 = destination, 2(%a6) = colours before fading
+hook_pal:
+	st	pal_dirty
+	movem.l	%d1/%a2,-(%sp)
+	move.l	%a1,%d0
+	lsr.l	#8,%d0
+	lsr.l	#1,%d0
+	move.l	%d0,%d1
+	and.w	#7,%d0
+	lsr.w	#2,%d1
+	and.w	#0x18,%d1
+	or.w	%d1,%d0
+	lea	pal_target,%a2
+	move.l	2(%a6),(%a2,%d0.w*4)
+	movem.l	(%sp)+,%d1/%a2
+	moveq	#2,%d7
+	jmp	SROM+0x6d4
 hook_sndcmd:
 	neg.w	%d1
 	movea.w	%d1,%a2

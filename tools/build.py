@@ -61,6 +61,7 @@ def patch_slave(d,hooks):
     for a in list(range(0xc6a,0xc7a,4))+list(range(0x61fe,0x627e,4)):p.long(a,p.L(a)+SROM)
     for h in range(0x61fe,0x627e,4):                                    # level map headers: word, block pointer
         a=p.L(h)-SROM+2;assert 0x400<p.L(a)<0x20000;p.long(a,p.L(a)+SROM)
+    p.put(0x6cc,'7e0233c0001e6000','4ef9%08x4e71'%hooks['hook_pal'])   # palette upload
     p.put(0x1206,'44413441346a1212','4ef9%08x4e71'%hooks['hook_sndcmd'])   # table read through a low ROM address
     p.put(0xdfe,'21c01000','4e714e71')                                  # stray write to ROM
     p.put(0x47a,'46fc2300','4e754e71')                                  # init returns

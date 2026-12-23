@@ -36,7 +36,7 @@ extern void c2p_run(u8 *src,u8 *dst,u32 blocks);         /* 32x8 pixel blocks */
 extern u32 block_same(u8 *a,u8 *b);
 
 /* ---------- colours: arcade pen (bank<<8|pen) -> hardware colour, allocated when first drawn ---------- */
-static u8 remap[32][256];
+#define remap ((u8(*)[256])0x9f4000)      /* above the CPU renderer's lists */
 static u16 owner[256];
 static u32 hwrgb[256];
 static u8 shade[256];
@@ -47,7 +47,7 @@ static u32 rgb_of(u16 p){
   return (u32)PALRAM[o]<<16|(u32)PALRAM[o+0x1000]<<8|PALRAM[o+0x2000];
 }
 static void flush_colors(void){
-  u32 *p=(u32*)remap,n=sizeof remap/4; while(n--)*p++=0;
+  u32 *p=(u32*)remap,n=0x2000/4; while(n--)*p++=0;
   p=TTAG; n=8192; while(n--)*p++=0xffffffff;
   p=(u32*)shade; n=64; while(n--)*p++=0;
   ncol=1; exhausted=0; since_flush=0; hwrgb[0]=0xffffffff;
@@ -130,10 +130,12 @@ next: d+=8; cv++;
 
 /* ---------- rotation/zoom plane ---------- */
 static u8 roz_used; static s16 rx0,rx1,ry0,ry1;
-static u8 roz_blank[8192];
+#define roz_blank ((u8*)0x9f6000)
+static u8 roz_blank_done,roz_rescan;
+static void blank_table(void){ u16 t; roz_blank_done=1; for(t=0;t<8192;t++){ u32 *q=(u32*)(ROZ+(u32)t*64); u16 i; for(i=0;i<16&&q[i]==0xffffffff;i++); roz_blank[t]=i==16; } }
 static void scan_roz(void){
-  static u8 done; u16 *p=ROZRAM; s16 x,y; u16 last=0xffff; u8 b=1;
-  if(!done){ u16 t; done=1; for(t=0;t<8192;t++){ u32 *q=(u32*)(ROZ+(u32)t*64); u16 i; for(i=0;i<16&&q[i]==0xffffffff;i++); roz_blank[t]=i==16; } }
+  u16 *p=ROZRAM; s16 x,y; u16 last=0xffff; u8 b=1;
+  if(!roz_blank_done)blank_table(); roz_rescan=0;
   roz_dirty=0; rx0=ry0=999; rx1=ry1=-1;
   for(y=0;y<256;y++) for(x=0;x<256;x++){ u16 c=*p++; if(c!=last){ last=c; b=roz_blank[c&0x1fff]; }
     if(!b){ if(x<rx0)rx0=x; if(x>rx1)rx1=x; if(y<ry0)ry0=y; if(y>ry1)ry1=y; } }
@@ -199,7 +201,7 @@ static volatile u8 show,flip_pending;
 void render(void){
   u16 p,i,*sp=SPRAM+(GFXCTL&15)*512; u8 prim=0;
   if(exhausted&&since_flush>30) flush_colors(); since_flush++;
-  if(roz_dirty) scan_roz();
+  if(roz_dirty||roz_rescan) scan_roz();
   for(i=0;i<128;i++) prim|=1<<(sp[i*4+3]&7);
   { u32 *q=(u32*)cover; u16 n=sizeof cover/4; while(n--)*q++=0; } cover_fy=-1;
   { s16 pr; for(pr=7;pr>=0;pr--) for(i=6;i--;){ u16 k=TCTL[16+i]; if(!(k&8)&&(k&7)==pr) list_layer(i); } }
@@ -231,13 +233,16 @@ static u16 *cop_bpl;
 static void make_copper(void){
   u16 *c=COPPER,i;
 #define M(r,v) *c++=(r); *c++=(v);
-  M(0x1fc,3) M(0x100,0x0211) M(0x102,0x4400) M(0x104,0x224) M(0x106,0x0c00)
+  M(0x1fc,3) M(0x10c,0x0011) M(0x100,0x0211) M(0x102,0x4400) M(0x104,0x224) M(0x106,0x0c00)
   M(0x092,0x38) M(0x094,0xb8) M(0x08e,0x2091) M(0x090,0x00b1) M(0x1e4,0x2100)   /* 288x224 window */
   M(0x108,0) M(0x10a,0) cop_bpl=c;
   for(i=0;i<8;i++){ M(0xe0+i*4,0) M(0xe2+i*4,0) }
   M(0xffff,0xfffe)
 }
 static void set_screen(u16 n){ u32 a=SCR(n); u16 i; for(i=0;i<8;i++,a+=40*224){ cop_bpl[i*4+1]=a>>16; cop_bpl[i*4+3]=a; } }
+
+void idle_flip(void);
+#include "native.c"
 
 /* ---------- input: joystick in port 2, keyboard; player 2 in port 1 ---------- */
 static volatile u8 keys[128]; static u8 held1,held2,coinlast;
@@ -266,7 +271,7 @@ static void read_input(void){
 /* ---------- timing and game bridge ---------- */
 volatile u32 ticks; static u32 done; u32 frames_drawn;
 void vblank_int(void){
-  if(CUST(0x1e)&0x20){ ticks++; if(flip_pending){ set_screen(show); write_palette(); flip_pending=0; } }
+  if(CUST(0x1e)&0x20){ ticks++; if(flip_pending){ if(native){ CUSTL(0x80)=(u32)NCOP(show); CUST(0x96)=0x8020; } else { set_screen(show); write_palette(); CUSTL(0x80)=(u32)COPPER; CUST(0x96)=0x0020; } CUST(0x88)=0; flip_pending=0; } }
   CUST(0x9c)=0x70;
 }
 void audio_int(void){ CUST(0x9c)=0x780; }
@@ -282,11 +287,22 @@ void __attribute__((noinline)) idle_tick(void){ while((s32)(ticks-done)<0); }
 void __attribute__((noinline)) idle_flip(void){ while(flip_pending); }
 void engine_frame(void){
   if(W16(0x260002)) slave_main();
-  if((s32)(ticks-done)<=1 || ticks-frames_drawn>6){       /* on time, or too many frames skipped already */
-    render(); idle_flip(); update_palette();
-    back=show^1; convert(SCR(back),back); show=back; flip_pending=1; frames_drawn=ticks;
+  static u8 skipped;
+  if((s32)(ticks-done)<=1 || ++skipped>6){                 /* on time, or too many game steps without a picture */
+    skipped=0;
+    if(native_setup()){
+      if(!native) native_enter();
+      idle_flip(); back=show^1; render_native(back);
+    } else {
+      if(native) native_leave();
+      render(); idle_flip(); update_palette(); back=show^1; convert(SCR(back),back);
+    }
+    show=back; flip_pending=1; frames_drawn=ticks;
   }
-  if((s32)(ticks-done)>8) done=ticks;                      /* never try to catch up a long stall */
+  if((s32)(ticks-done)>12) done=ticks-6;                      /* never try to catch up a long stall */
+#ifdef METER
+  m_steps++;
+#endif
   done++; idle_tick();
   game_tick(mastersp);
 }
@@ -296,6 +312,6 @@ void engine_init(void){
   flush_colors(); make_copper(); set_screen(0); ncol=1; roz_dirty=1;
   CUST(0x106)=0x0c00; CUST(0x180)=0; CUST(0x106)=0x0e00; CUST(0x180)=0; CUST(0x106)=0x0c00;
   CUST(0x1dc)=0;                                           /* NTSC timing: 60 Hz like the arcade */
-  CUSTL(0x80)=(u32)COPPER; CUST(0x88)=0; CUST(0x96)=0x8380;
+  CUSTL(0x80)=(u32)COPPER; CUST(0x88)=0; CUST(0x96)=0x83c0;
   *(volatile u8*)0xbfe201=3; *(volatile u8*)0xbfed01=0x88; CUST(0x9a)=0xc028;
 }

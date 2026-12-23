@@ -1,7 +1,7 @@
 | Inner loops: chunky to planar (304-byte wide chunky buffer -> 8 consecutive planes, 40-byte rows) and tiles
 	.cpu 68020
 	.text
-	.globl	c2p_run,block_same,draw_opaque,draw_partial
+	.globl	c2p_run,block_same,draw_opaque,draw_partial,compose,first_diff
 	.equ	PL,8960
 	.macro	MERGE a,b,s			| swap (b>>s) and a under d7
 	move.l	\b,%d6
@@ -203,3 +203,54 @@ draw_partial:
 	.align	2
 nibmask:.long	0xffffffff,0xffffff00,0xffff00ff,0xffff0000,0xff00ffff,0xff00ff00,0xff0000ff,0xff000000
 	.long	0x00ffffff,0x00ffff00,0x00ff00ff,0x00ff0000,0x0000ffff,0x0000ff00,0x000000ff,0
+
+| void compose(u32 *dst, u32 *im, u32 rows, u32 dx): put a 32-pixel wide object (mask + 4 planes) on 64-pixel rows of 4 planes
+compose:move.l	4(%sp),%a0
+	move.l	8(%sp),%a1
+	move.l	12(%sp),%d0
+	move.l	16(%sp),%d1
+	movem.l	%d2-%d7,-(%sp)
+	moveq	#32,%d2
+	sub.l	%d1,%d2				| left shift for the low half
+	subq.w	#1,%d0
+1:	move.l	(%a1)+,%d3			| mask
+	beq.s	3f
+	move.l	%d3,%d4
+	lsr.l	%d1,%d3
+	lsl.l	%d2,%d4
+	not.l	%d3
+	not.l	%d4
+	.rept	4
+	move.l	(%a1)+,%d5
+	move.l	%d5,%d6
+	lsr.l	%d1,%d5
+	lsl.l	%d2,%d6
+	move.l	(%a0),%d7
+	and.l	%d3,%d7
+	or.l	%d5,%d7
+	move.l	%d7,(%a0)+
+	move.l	(%a0),%d7
+	and.l	%d4,%d7
+	or.l	%d6,%d7
+	move.l	%d7,(%a0)+
+	.endr
+2:	dbra	%d0,1b
+	movem.l	(%sp)+,%d2-%d7
+	rts
+3:	lea	16(%a1),%a1
+	lea	32(%a0),%a0
+	bra.s	2b
+
+| u32 first_diff(u32 *a, u32 *b, u32 n): index of the first different longword, or n
+first_diff:
+	move.l	4(%sp),%a0
+	move.l	8(%sp),%a1
+	move.l	12(%sp),%d0
+	move.w	%d0,%d1
+	subq.w	#1,%d1
+1:	cmpm.l	(%a0)+,(%a1)+
+	dbne	%d1,1b
+	beq.s	2f				| ran out: all equal, d0 = n
+	sub.w	%d1,%d0
+	subq.w	#1,%d0
+2:	rts
