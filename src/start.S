@@ -171,7 +171,37 @@ call_sub:
 	rts
 
 | ---- Amiga interrupts ----
+	.equ BLITQ,0x9cc000
 int3:	movem.l	%d0-%d1/%a0-%a1,-(%sp)
+	btst	#6,0xdff01f
+	beq.s	3f
+	lea	CUSTOM,%a1			| a blit ended: start the next one of the queue
+	move.w	#0x0040,0x9c(%a1)
+	btst	#6,2(%a1)
+	btst	#6,2(%a1)
+	bne.s	2f				| not that one
+	moveq	#0,%d0
+	move.w	blq_tail,%d0
+	cmp.w	blq_head,%d0
+	beq.s	1f
+	lea	BLITQ,%a0
+	add.l	%d0,%a0
+	move.l	(%a0)+,0x40(%a1)
+	move.l	(%a0)+,0x60(%a1)
+	move.l	(%a0)+,0x64(%a1)
+	move.l	(%a0)+,0x48(%a1)
+	move.l	(%a0)+,0x4c(%a1)
+	move.l	(%a0)+,0x50(%a1)
+	move.l	(%a0)+,0x54(%a1)
+	add.w	#32,%d0
+	and.w	#0x1fff,%d0
+	move.w	%d0,blq_tail
+	move.w	(%a0),0x58(%a1)
+	bra.s	2f
+1:	clr.b	blq_on
+2:	movem.l	(%sp)+,%d0-%d1/%a0-%a1
+	rte
+3:
 	jsr	vblank_int
 	movem.l	(%sp)+,%d0-%d1/%a0-%a1
 	rte

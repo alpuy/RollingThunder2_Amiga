@@ -272,8 +272,8 @@ static void read_input(void){
 /* ---------- timing and game bridge ---------- */
 volatile u32 ticks; static u32 done; u32 frames_drawn;
 void vblank_int(void){
-  if(CUST(0x1e)&0x20){ ticks++; if(flip_pending){ if(native){ CUSTL(0x80)=(u32)NCOP(show); CUST(0x96)=0x8020; } else { set_screen(show); write_palette(); CUSTL(0x80)=(u32)COPPER; CUST(0x96)=0x0020; } CUST(0x88)=0; flip_pending=0; } }
-  CUST(0x9c)=0x70;
+  if(CUST(0x1e)&0x20){ ticks++; if(flip_pending&&!blq_on){ if(native){ CUSTL(0x80)=(u32)NCOP(show); CUST(0x96)=0x8020; } else { set_screen(show); write_palette(); CUSTL(0x80)=(u32)COPPER; CUST(0x96)=0x0020; } CUST(0x88)=0; flip_pending=0; } }
+  CUST(0x9c)=0x30;
   sound_tick();
 }
 void audio_int(void){ CUST(0x9c)=0x780; }

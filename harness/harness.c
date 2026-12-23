@@ -20,15 +20,19 @@ static int ok(unsigned a,int w){
 static int booted; static long gamec[2]; static unsigned wa,wb; static long wh[0x10000][2]; static int wf[0x10000][2];
 static FILE*sndf;
 static void chk(unsigned a,int w,unsigned v){ if(sndf&&w&&a>=0x460200&&a<0x460900&&booted) fprintf(sndf,"%d %x %x\n",frame,a,v); if(wa&&w&&a>=wa&&a<wb){ unsigned p=m68k_get_reg(0,M68K_REG_PPC); if(p<0x24100||(p>=0x240000&&p<0x248000)){ int k=p>=0x240000?p-0x240000+0x8000*0:p>>0; int t=p>=0x240000; if(!wh[k&0xffff][t]++)wf[k&0xffff][t]=frame; } } if(booted&&!ok(a,w))oops(w?"WR":"RD",a,v); }
-static unsigned io_r(unsigned a){ a&=0x1fe; switch(a){case 6:rnd=rnd*1103515245+12345;return rnd>>16&0xffff;case 0x0c:return joy1;case 0x16:return 0xffff;case 0x1e:return vb_intreq;case 0x1c:return intena;} return 0; }
+extern int m68ki_remaining_cycles; static long kbase; static double blitend,total; static int blitpend;
+#define NOW ((total+kbase+m68k_cycles_run())/4.0)
+ static int slow=1;               /* FASTCHIP=1: free chip RAM and instant blitter, as before */
+#define CHIP(a) do{ if((a)<0x200000&&slow)(m68ki_remaining_cycles-=6); }while(0)
+static unsigned io_r(unsigned a){ a&=0x1fe; if(slow)(m68ki_remaining_cycles-=6); switch(a){case 2:return slow&&NOW<blitend?0x4000:0;case 6:rnd=rnd*1103515245+12345;return rnd>>16&0xffff;case 0x0c:return joy1;case 0x16:return 0xffff;case 0x1e:return vb_intreq;case 0x1c:return intena;} return 0; }
 static unsigned short cr[256]; static unsigned cop1; static long blitw;
 #define R16(a) (mem[(a)&0x1ffffe]<<8|mem[((a)&0x1ffffe)+1])
 #define R32(r) ((cr[(r)/2]<<16|cr[(r)/2+1])&0x1fffff)
 static void blit(void){ unsigned c0=cr[0x20],c1=cr[0x21],A=R32(0x50),B=R32(0x4c),C=R32(0x48),D=R32(0x54),w=cr[0x2c]&63,h=cr[0x2c]>>6,pa=0,pb=0; if(!w)w=64;if(!h)h=1024; int sa=c0>>12,sb=c1>>12;
-  if(c1&1||c1&2)fprintf(stderr,"blit mode %x\n",c1); blitw+=w*h*(((c0>>8&1)+(c0>>9&1)+(c0>>10&1)+(c0>>11&1)));
+  if(c1&1||c1&2)fprintf(stderr,"blit mode %x\n",c1); { int n=(c0>>8&1)+(c0>>9&1)+(c0>>10&1)+(c0>>11&1); blitw+=w*h*n; if(NOW<blitend&&slow)fprintf(stderr,"f%d blitter restarted while busy\n",frame); blitend=NOW+w*h*(n<2?2:n)*1.15; blitpend=1; }
   for(unsigned y=0;y<h;y++){ for(unsigned x=0;x<w;x++){ unsigned a=0,b=0,c=0,d=0; if(c0&0x800){a=R16(A);A+=2;} if(!x)a&=cr[0x22]; if(x==w-1)a&=cr[0x23]; if(c0&0x400){b=R16(B);B+=2;} if(c0&0x200){c=R16(C);C+=2;}
       unsigned aa=((pa<<16|a)>>sa)&0xffff,bb=((pb<<16|b)>>sb)&0xffff; pa=a;pb=b; for(int m=0;m<8;m++)if(c0>>m&1)d|=(m&4?aa:~aa)&(m&2?bb:~bb)&(m&1?c:~c);
-      if(c0&0x100){ if(D<0x40000||(D+1>=0x100000&&D<0x110000)||D>=0x180000)oops("BLIT",D,d); mem[D]=d>>8;mem[D+1]=d; D+=2; } }
+      if(c0&0x100){ if(D<0x40000||(D+1>=0x100000&&D<0x110000)||D>=0x1e6800)oops("BLIT",D,d); mem[D]=d>>8;mem[D+1]=d; D+=2; } }
     if(c0&0x800)A+=(short)cr[0x32]; if(c0&0x400)B+=(short)cr[0x31]; if(c0&0x200)C+=(short)cr[0x30]; if(c0&0x100)D+=(short)cr[0x33]; } }
 /* Paula: four channels, written to a stereo WAV when SNDWAV is set. Time runs 59605 colour clocks per frame. */
 static long kbase; static double at; static FILE*wav; static long wavn; static struct{ int on,first,byte; unsigned p,n; double left; } au[4];
@@ -43,11 +47,11 @@ static void io_w(unsigned a,unsigned v){ a&=0x1fe; if(a==0x96||(a>=0xa0&&a<0xe0)
   if(a==0x9a){ if(v&0x8000)intena|=v&0x7fff;else intena&=~v; irq(); } else if(a==0x9c){ if(v&0x8000)vb_intreq|=v&0x7fff;else vb_intreq&=~v; irq(); }
   else if(a==0x106)bplcon3=v; else if(a>=0x180&&a<0x1c0){ int i=(bplcon3>>13)*32+(a-0x180)/2; unsigned r=v>>8&15,g=v>>4&15,b=v&15; if(bplcon3&0x200)pal[i]=(pal[i]&0xf0f0f0)|r<<16|g<<8|b; else pal[i]=r*0x110000|g*0x1100|b*0x11; } }
 unsigned m68k_read_memory_8(unsigned a){ a&=0xffffff; if(a>=0xdff000&&a<0xdff200)return io_r(a&~1)>>((a&1)?0:8)&255; if((a&0xfff000)==0xbfe000){ if(a==0xbfe001)return fire?0x7f:0xff; if(a==0xbfed01)return 0; return 0; } if(a==0xbfdd00)return 0; if(a==0xbfd400||a==0xbfd500){ unsigned e=0xffff-((unsigned long)(cck()/5)&0xffff); return a==0xbfd500?e>>8:e&255; } chk(a,0,0); return mem[a]; }
-unsigned m68k_read_memory_16(unsigned a){ a&=0xffffff; if(a>=0xdff000&&a<0xdff200)return io_r(a); chk(a,0,0); return mem[a]<<8|mem[a+1]; }
-unsigned m68k_read_memory_32(unsigned a){ return m68k_read_memory_16(a)<<16|m68k_read_memory_16(a+2); }
-void m68k_write_memory_8(unsigned a,unsigned v){ a&=0xffffff; if((a&0xffe000)==0xbfc000||(a&0xffe000)==0xbfe000)return; chk(a,1,v); mem[a]=v; }
-void m68k_write_memory_16(unsigned a,unsigned v){ a&=0xffffff; if(a>=0xdff000&&a<0xdff200){io_w(a,v);return;} chk(a,1,v); mem[a]=v>>8;mem[a+1]=v; }
-void m68k_write_memory_32(unsigned a,unsigned v){ m68k_write_memory_16(a,v>>16); m68k_write_memory_16(a+2,v&0xffff); }
+unsigned m68k_read_memory_16(unsigned a){ a&=0xffffff; CHIP(a); if(a>=0xdff000&&a<0xdff200)return io_r(a); chk(a,0,0); return mem[a]<<8|mem[a+1]; }
+unsigned m68k_read_memory_32(unsigned a){ if((a&0xffffff)<0x200000&&slow)(m68ki_remaining_cycles+=6); return m68k_read_memory_16(a)<<16|m68k_read_memory_16(a+2); }
+void m68k_write_memory_8(unsigned a,unsigned v){ a&=0xffffff; CHIP(a); if((a&0xffe000)==0xbfc000||(a&0xffe000)==0xbfe000)return; chk(a,1,v); mem[a]=v; }
+void m68k_write_memory_16(unsigned a,unsigned v){ a&=0xffffff; CHIP(a); if(a>=0xdff000&&a<0xdff200){io_w(a,v);return;} chk(a,1,v); mem[a]=v>>8;mem[a+1]=v; }
+void m68k_write_memory_32(unsigned a,unsigned v){ if((a&0xffffff)<0x200000&&slow)(m68ki_remaining_cycles+=6); m68k_write_memory_16(a,v>>16); m68k_write_memory_16(a+2,v&0xffff); }
 unsigned m68k_read_disassembler_8(unsigned a){return mem[a&0xffffff];} unsigned m68k_read_disassembler_16(unsigned a){a&=0xffffff;return mem[a]<<8|mem[a+1];} unsigned m68k_read_disassembler_32(unsigned a){return m68k_read_disassembler_16(a)<<16|m68k_read_disassembler_16(a+2);}
 static unsigned hist[64];static int hp;
 /* STAGE=n STAGEAT=k [CHECKP=c]: the k-th start goes to stage n, checkpoint c (0-based); in stage n (0-based); logs every stage change */
@@ -76,15 +80,16 @@ int main(int c,char**v){ /* harness builddir outdir frames step cyclesPerFrame k
   int end=atoi(v[3]),step=atoi(v[4]); long cpf=atol(v[5]); const char*ks=c>6?v[6]:""; char q[600]; FILE*h; char ln[200];
   load(v[1],"assets.bin",0x500000); if(!access("build/sound1.bin",0)){ load(v[1],"sound1.bin",0x340000); load(v[1],"sound2.bin",0x462000); load(v[1],"sound3.bin",0x42a000); load(v[1],"sound4.bin",0x4f2000); } load(v[1],"engine.bin",0x910000); load(v[1],"low.bin",0x920000);
   sprintf(q,"%s/engine.sym",v[1]); h=fopen(q,"r"); unsigned a;char t,n[99]; while(fscanf(h,"%x %c %98s",&a,&t,n)==3){ if(!strcmp(n,"crash"))S_crash=a; if((t|32)=='t'&&ns<400){sym[ns].a=a;strncpy(sym[ns].n,n,39);ns++;} if(!strcmp(n,"idle_tick"))S_i1=a; if(!strcmp(n,"idle_flip"))S_i2=a; if(!strcmp(n,"native"))S_nat=a; if(!strcmp(n,"crashpc"))S_crashpc=a; if(!strcmp(n,"frames_drawn"))S_drawn=a; if(!strcmp(n,"keys"))S_ticks=a; } fclose(h);
+  if(getenv("FASTCHIP"))slow=0;
   if(getenv("SNDWAV")){ wav=fopen(getenv("SNDWAV"),"wb"); fwrite(ln,1,44,wav); }
   if(getenv("SNDLOG"))sndf=fopen(getenv("SNDLOG"),"w"); if(getenv("WATCH"))sscanf(getenv("WATCH"),"%x-%x",&wa,&wb);
   m68k_init(); m68k_set_cpu_type(M68K_CPU_TYPE_68020); m68k_pulse_reset(); m68k_set_instr_hook_callback(getenv("TRAIL")?instr_hook:stage_hook); m68k_set_reg(M68K_REG_SR,0x2700); m68k_set_reg(M68K_REG_PC,0x910000);
   long busy=0; unsigned last=0,shown=0;
-  while(frame<end){ int k=0; while(k<cpf){ kbase=k; int d=m68k_execute(cpf-k<2000?cpf-k:2000); k+=d; unsigned pc=m68k_get_reg(0,M68K_REG_PC); { int b=0; for(int i=1;i<ns;i++) if(sym[i].a<=pc&&sym[i].a>sym[b].a)b=i; if(pc<0x900000)gamec[pc>=0x240000]+=d; else sym[b].c+=d; } if((pc>=S_i1&&pc<S_i1+14)||(pc>=S_i2&&pc<S_i2+8))break; } busy+=k; frame++; kbase=0; aud_run(frame*59605.0); if(!booted&&(intena&0x4000))booted=1;
+  while(frame<end){ int k=0; static long c2; static int at; if(!at){ at=getenv("THEN")?620:1<<30; if(getenv("THEN"))c2=atol(getenv("THEN")); } if(frame==at)cpf=c2;   /* THEN=n: n cycles per frame from frame 620 on */ while(k<cpf){ kbase=k; long sl=cpf-k<2000?cpf-k:2000; if(blitpend){ double z=blitend*4-total-k; if(z<sl)sl=z<20?20:z; } int d=m68k_execute(sl); k+=d; kbase=k-m68k_cycles_run(); if(blitpend&&(!slow||(total+k)/4.0>=blitend)){ blitpend=0; vb_intreq|=0x40; irq(); } unsigned pc=m68k_get_reg(0,M68K_REG_PC); { int b=0; for(int i=1;i<ns;i++) if(sym[i].a<=pc&&sym[i].a>sym[b].a)b=i; if(pc<0x900000)gamec[pc>=0x240000]+=d; else sym[b].c+=d; } if((pc>=S_i1&&pc<S_i1+14)||(pc>=S_i2&&pc<S_i2+8)){ if(!blitpend)break; double z=blitend*4-total-k; if(z>0){ total+=z; } } } busy+=k; total+=k; frame++; kbase=0; aud_run(frame*59605.0); if(!booted&&(intena&0x4000))booted=1;
     { const char*p=ks; int from,to,per,len,key; for(int i=0;i<128;i++)mem[S_ticks+i]=0; while(sscanf(p,"%d-%d/%d/%d:%x",&from,&to,&per,&len,&key)==5){ if(frame>=from&&frame<to&&(frame-from)%per<len)mem[S_ticks+key]=1; p=strchr(p,',');if(!p)break;p++; } }
     vb_intreq|=0x20; irq(); if(L(S_drawn)!=last){last=L(S_drawn);shown++;}
     if(m68k_get_reg(0,M68K_REG_PC)>=S_crash&&m68k_get_reg(0,M68K_REG_PC)<S_crash+48){ printf("CRASH f%d pc %06x\n",frame,L(S_crashpc)); for(int i=0;i<16;i++)printf("%08x ",L(S_crashpc-64+i*4)); puts(""); return 1; }
-    if(frame%step==0){ shot(v[2]); state(v[2]); printf("f%d%s blit words %ld pc %06x drawn %u bad %ld main %04x busy %ld\n",frame,L(S_nat)>>24?" NATIVE":"",blitw/step,m68k_get_reg(0,M68K_REG_PC),shown,nbad,m68k_read_disassembler_16(0x100000),busy/step); busy=blitw=0; if(getenv("PROF")){ printf("   master %ld slave %ld",gamec[0]/step,gamec[1]/step); gamec[0]=gamec[1]=0; for(int i=0;i<ns;i++){ if(sym[i].c/step>3000)printf(" %s %ld",sym[i].n,sym[i].c/step); sym[i].c=0; } puts(""); } fflush(stdout); shown=0; } }
+    if(frame%step==0){ shot(v[2]); state(v[2]); if(getenv("PEEK")){ unsigned z=strtoul(getenv("PEEK"),0,16); printf("peek %u %u %u %u\n",L(z),L(z+4),L(z+8),L(z+12)); } printf("f%d%s blit words %ld pc %06x drawn %u bad %ld main %04x busy %ld\n",frame,L(S_nat)>>24?" NATIVE":"",blitw/step,m68k_get_reg(0,M68K_REG_PC),shown,nbad,m68k_read_disassembler_16(0x100000),busy/step); busy=blitw=0; if(getenv("PROF")){ printf("   master %ld slave %ld",gamec[0]/step,gamec[1]/step); gamec[0]=gamec[1]=0; for(int i=0;i<ns;i++){ if(sym[i].c/step>3000)printf(" %s %ld",sym[i].n,sym[i].c/step); sym[i].c=0; } puts(""); } fflush(stdout); shown=0; } }
   if(wav){ unsigned hd[11]={0x46464952,36+wavn*4,0x45564157,0x20746d66,16,0x00020001,22050,88200,0x00100004,0x61746164,wavn*4}; rewind(wav); fwrite(hd,4,11,wav); fclose(wav); }
   if(wa)for(int t=0;t<2;t++)for(int i=0;i<0x10000;i++)if(wh[i][t])printf("%s %06x writes %ld first f%d\n",t?"slave":"master",i,wh[i][t],wf[i][t]);
   return 0; }
