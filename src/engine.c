@@ -44,6 +44,9 @@ static u32 hwrgb[256];
 static u8 shade[256];
 static u16 ncol; static u8 exhausted; static u16 since_flush;
 
+static inline __attribute__((always_inline)) u32 rgb_at(u16 p){
+  u8 *q=PALRAM+(((u32)(p&0x1800)<<3)|(p&0x7ff)*2+1); return (u32)q[0]<<16|(u16)(q[0x1000]<<8)|q[0x2000];
+}
 static u32 rgb_of(u16 p){
   u32 o=((u32)(p&0x1800)<<3)|(p&0x7ff)*2+1;            /* 4 blocks of R,G,B; low bytes of words */
   return (u32)PALRAM[o]<<16|(u32)PALRAM[o+0x1000]<<8|PALRAM[o+0x2000];

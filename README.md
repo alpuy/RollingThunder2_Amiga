@@ -57,10 +57,10 @@ en los 4 canales de Paula leyendo las muestras de fast RAM. Los efectos quitan u
 
   | CPU | Dibujados/s, media (mín-máx) | Pasos de lógica/s, media (mín) |
   |---|---|---|
-  | 68020 a 14 MHz | 15 (3-54) | 56 (30) |
-  | 68030 a ~30 MHz | 36 (6-60) | 59 (49) |
+  | 68020 a 14 MHz | 19 (5-57) | 57 (28) |
+  | 68030 a ~30 MHz | 41 (13-60) | 60 (57) |
 
-  En el 030, lo más lento es la fase 2 (19 de media) y lo más rápido, la 8 (54). FS-UAE no modela la caché de datos del 030.
+  En el 030, lo más lento es la fase 3 (32 de media) y lo más rápido, la 8 (55). FS-UAE no modela la caché de datos del 030.
   Opciones: `tools/play.sh KICK SALIDA --uae_cpu_model=68030 --uae_cpu_multiplier=0 --uae_cpu_frequency=27000000` (el emulador
   redondea: medido con un bucle de registros, son 30,7 MHz).
 - El cargador se ha probado en FS-UAE con la fast RAM en `$200000`, `$08000000` y `$40000000`, no en una tarjeta real.
