@@ -3,7 +3,7 @@ ROMDIR ?= /home/user/rt2/rom
 X = m68k-linux-gnu-
 CF = -m68020 -msoft-float -O2 -fomit-frame-pointer -ffreestanding -fno-pic -fno-builtin -fno-strict-aliasing -fno-tree-loop-distribute-patterns -w
 all: build/low.bin
-build/engine.elf: src/start.S src/engine.c src/c2p.S src/native.c src/link.ld src/settings.bin
+build/engine.elf: src/start.S src/engine.c src/c2p.S src/native.c src/sound.c src/link.ld src/settings.bin
 	mkdir -p build
 	$(X)gcc $(CF) $(DEF) -c src/engine.c -o build/engine.o
 	$(X)gcc -m68020 -Isrc -Wa,-Isrc -c src/start.S -o build/start.o
@@ -19,5 +19,5 @@ VASM ?= /home/user/rt2/vasm/vasmm68k_mot
 disk: build/low.bin src/loader.asm
 	mkdir -p build/disk/s
 	$(VASM) -quiet -Fhunkexe -nosym -o build/disk/rthun2 src/loader.asm
-	cp build/assets.bin build/engine.bin build/low.bin build/disk/
+	cp build/assets.bin build/engine.bin build/low.bin build/sound?.bin build/disk/
 	echo rthun2 > build/disk/s/startup-sequence

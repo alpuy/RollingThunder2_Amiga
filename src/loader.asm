@@ -14,8 +14,8 @@ _LVOOutput=-60
 _LVOWrite=-48
 _LVOLoadView=-222
 _LVOWaitTOF=-270
-BASE=$500000
-SIZE=$500000
+BASE=$340000
+SIZE=$6c0000
 	section	code,code
 start:	move.l	4.w,a6
 	lea	dosname(pc),a1
@@ -97,7 +97,19 @@ print:	exg	a5,a6
 .w:	jsr	_LVOWrite(a6)
 	exg	a5,a6
 	rts
-files:	dc.l	$500000,$410000
+files:	dc.l	$340000,$c0000
+	dc.b	"sound1.bin",0
+	even
+	dc.l	$462000,$4e000
+	dc.b	"sound2.bin",0
+	even
+	dc.l	$42a000,$16000
+	dc.b	"sound3.bin",0
+	even
+	dc.l	$4f2000,$e000
+	dc.b	"sound4.bin",0
+	even
+	dc.l	$500000,$410000
 	dc.b	"assets.bin",0
 	even
 	dc.l	$910000,$10000
@@ -111,5 +123,5 @@ dosname:dc.b	"dos.library",0
 gfxname:dc.b	"graphics.library",0
 msg_load:dc.b	"Rolling Thunder 2 - loading...",10,0
 msg_mem:dc.b	"Needs 8 MB of fast RAM free at $200000-$9FFFFF.",10,"Boot without extra programs and try again.",10,0
-msg_file:dc.b	"Cannot read assets.bin, engine.bin or low.bin.",10,0
+msg_file:dc.b	"Cannot read the game data files.",10,0
 	END

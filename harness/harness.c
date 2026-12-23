@@ -1,3 +1,4 @@
+#include <unistd.h>
 /* PC test bench: runs the A1200 build on Musashi with a minimal Amiga around it. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,13 +11,15 @@ extern unsigned int m68ki_cpu_dummy;
 static void irq(void){ unsigned a=vb_intreq&intena&0x3fff; int l=0; if(intena&0x4000){ if(a&0x2000)l=6;else if(a&0x780)l=4;else if(a&0x70)l=3;else if(a&8)l=2; } m68k_set_irq(l); }
 static void oops(const char*w,unsigned a,unsigned v){ if(nbad++<60) fprintf(stderr,"f%d %s %06x=%x pc %06x\n",frame,w,a,v,m68k_get_reg(0,M68K_REG_PPC)); }
 static int ok(unsigned a,int w){
-  if(a<0x200000){ return !(w&&(a<0x28000)); }   /* master ROM must stay clean */
+  if(a<0x200000){ return !(w&&(a<0x24800)); }   /* master ROM must stay clean */
+  if((a>=0x340000&&a<0x400000)||(a>=0x462000&&a<0x4b0000)||(a>=0x42a000&&a<0x440000)||(a>=0x4f2000&&a<0x500000))return !w; if(a>=0x421000&&a<0x42a000)return 1;
   if(a<0x240000)return !w; if(a<0x260000)return !w; if(a<0x270000)return 1; if(a>=0x300000&&a<0x340000)return !w;
   if(a>=0x400000&&a<0x409000)return 1; if(a>=0x409000&&a<0x410000)return 1; if(a>=0x420000&&a<0x420040)return 1; if(a>=0x440000&&a<0x450000)return 1;
   if(a>=0x460000&&a<0x461000)return 1; if(a>=0x4b0000&&a<0x4b4000)return 1; if(a>=0x4c0000&&a<0x4c0002)return 1; if(a>=0x4d0000&&a<0x4f0010)return 1; if(a>=0x4f1000&&a<0x4f1100)return 1;
   if(a>=0x500000&&a<0x900000)return !w; if(a>=0x900000&&a<0xa00000)return 1; return 0; }
 static int booted; static long gamec[2]; static unsigned wa,wb; static long wh[0x10000][2]; static int wf[0x10000][2];
-static void chk(unsigned a,int w,unsigned v){ if(wa&&w&&a>=wa&&a<wb){ unsigned p=m68k_get_reg(0,M68K_REG_PPC); if(p<0x24100||(p>=0x240000&&p<0x248000)){ int k=p>=0x240000?p-0x240000+0x8000*0:p>>0; int t=p>=0x240000; if(!wh[k&0xffff][t]++)wf[k&0xffff][t]=frame; } } if(booted&&!ok(a,w))oops(w?"WR":"RD",a,v); }
+static FILE*sndf;
+static void chk(unsigned a,int w,unsigned v){ if(sndf&&w&&a>=0x460200&&a<0x460900&&booted) fprintf(sndf,"%d %x %x\n",frame,a,v); if(wa&&w&&a>=wa&&a<wb){ unsigned p=m68k_get_reg(0,M68K_REG_PPC); if(p<0x24100||(p>=0x240000&&p<0x248000)){ int k=p>=0x240000?p-0x240000+0x8000*0:p>>0; int t=p>=0x240000; if(!wh[k&0xffff][t]++)wf[k&0xffff][t]=frame; } } if(booted&&!ok(a,w))oops(w?"WR":"RD",a,v); }
 static unsigned io_r(unsigned a){ a&=0x1fe; switch(a){case 6:rnd=rnd*1103515245+12345;return rnd>>16&0xffff;case 0x0c:return joy1;case 0x16:return 0xffff;case 0x1e:return vb_intreq;case 0x1c:return intena;} return 0; }
 static unsigned short cr[256]; static unsigned cop1; static long blitw;
 #define R16(a) (mem[(a)&0x1ffffe]<<8|mem[((a)&0x1ffffe)+1])
@@ -27,11 +30,19 @@ static void blit(void){ unsigned c0=cr[0x20],c1=cr[0x21],A=R32(0x50),B=R32(0x4c)
       unsigned aa=((pa<<16|a)>>sa)&0xffff,bb=((pb<<16|b)>>sb)&0xffff; pa=a;pb=b; for(int m=0;m<8;m++)if(c0>>m&1)d|=(m&4?aa:~aa)&(m&2?bb:~bb)&(m&1?c:~c);
       if(c0&0x100){ if(D<0x40000||(D+1>=0x100000&&D<0x110000)||D>=0x180000)oops("BLIT",D,d); mem[D]=d>>8;mem[D+1]=d; D+=2; } }
     if(c0&0x800)A+=(short)cr[0x32]; if(c0&0x400)B+=(short)cr[0x31]; if(c0&0x200)C+=(short)cr[0x30]; if(c0&0x100)D+=(short)cr[0x33]; } }
-static void io_w(unsigned a,unsigned v){ a&=0x1fe; cr[a/2]=v; if(a==0x58)blit(); if(a==0x88)cop1=R32(0x80); 
+/* Paula: four channels, written to a stereo WAV when SNDWAV is set. Time runs 59605 colour clocks per frame. */
+static long kbase; static double at; static FILE*wav; static long wavn; static struct{ int on,first,byte; unsigned p,n; double left; } au[4];
+static double cck(void){ double k=(kbase+m68k_cycles_run())/4.0; return frame*59605.0+(k>59604?59604:k); }
+static void aud_run(double to){ if(!wav)return; const double st=3579545/22050.0; for(;at+st<=to;at+=st){ int o[2]={0,0}; for(int c=0;c<4;c++)if(au[c].on){ unsigned per=cr[(0xa6+c*16)/2]; if(per<124)per=124; int v=cr[(0xa8+c*16)/2]&127; if(v>64)v=64; o[c==1||c==2]+=(signed char)mem[au[c].p&0x1fffff]*v; 
+      for(au[c].left+=st;au[c].left>=per;au[c].left-=per){ au[c].p++; if(!--au[c].n){ au[c].p=R32(0xa0+c*16); au[c].n=cr[(0xa4+c*16)/2]*2; if(!au[c].n)au[c].n=131072; } } }
+    short s[2]={o[0]*2,o[1]*2}; fwrite(s,2,2,wav); wavn++; } }
+static void io_w(unsigned a,unsigned v){ a&=0x1fe; if(a==0x96||(a>=0xa0&&a<0xe0))aud_run(cck());
+  if(a==0x96)for(int c=0;c<4;c++)if(v>>c&1){ if(!(v&0x8000))au[c].on=0; else if(!au[c].on){ au[c].on=1; au[c].left=0; au[c].p=R32(0xa0+c*16); au[c].n=cr[(0xa4+c*16)/2]*2; } }
+  cr[a/2]=v; if(a==0x58)blit(); if(a==0x88)cop1=R32(0x80); 
 
   if(a==0x9a){ if(v&0x8000)intena|=v&0x7fff;else intena&=~v; irq(); } else if(a==0x9c){ if(v&0x8000)vb_intreq|=v&0x7fff;else vb_intreq&=~v; irq(); }
   else if(a==0x106)bplcon3=v; else if(a>=0x180&&a<0x1c0){ int i=(bplcon3>>13)*32+(a-0x180)/2; unsigned r=v>>8&15,g=v>>4&15,b=v&15; if(bplcon3&0x200)pal[i]=(pal[i]&0xf0f0f0)|r<<16|g<<8|b; else pal[i]=r*0x110000|g*0x1100|b*0x11; } }
-unsigned m68k_read_memory_8(unsigned a){ a&=0xffffff; if(a>=0xdff000&&a<0xdff200)return io_r(a&~1)>>((a&1)?0:8)&255; if((a&0xfff000)==0xbfe000){ if(a==0xbfe001)return fire?0x7f:0xff; if(a==0xbfed01)return 0; return 0; } if(a==0xbfdd00)return 0; chk(a,0,0); return mem[a]; }
+unsigned m68k_read_memory_8(unsigned a){ a&=0xffffff; if(a>=0xdff000&&a<0xdff200)return io_r(a&~1)>>((a&1)?0:8)&255; if((a&0xfff000)==0xbfe000){ if(a==0xbfe001)return fire?0x7f:0xff; if(a==0xbfed01)return 0; return 0; } if(a==0xbfdd00)return 0; if(a==0xbfd400||a==0xbfd500){ unsigned e=0xffff-((unsigned long)(cck()/5)&0xffff); return a==0xbfd500?e>>8:e&255; } chk(a,0,0); return mem[a]; }
 unsigned m68k_read_memory_16(unsigned a){ a&=0xffffff; if(a>=0xdff000&&a<0xdff200)return io_r(a); chk(a,0,0); return mem[a]<<8|mem[a+1]; }
 unsigned m68k_read_memory_32(unsigned a){ return m68k_read_memory_16(a)<<16|m68k_read_memory_16(a+2); }
 void m68k_write_memory_8(unsigned a,unsigned v){ a&=0xffffff; if((a&0xffe000)==0xbfc000||(a&0xffe000)==0xbfe000)return; chk(a,1,v); mem[a]=v; }
@@ -60,15 +71,17 @@ static void dumpf(const char*d,const char*e,unsigned a,int n){ char p[500]; spri
 static void state(const char*d){ for(int i=0;i<8;i++)mem[0x443001+i*2]=mem[0x44b000+i*2+(i<4)]; dumpf(d,"vram",0x400000,0x9000);dumpf(d,"ctl",0x420000,0x40);dumpf(d,"pal",0x440000,0x10000);dumpf(d,"spr",0x4b0000,0x4000);dumpf(d,"gfx",0x4c0000,2);dumpf(d,"rozc",0x4f0000,16);dumpf(d,"ram",0x100000,0x10000); }
 int main(int c,char**v){ /* harness builddir outdir frames step cyclesPerFrame keyspec */
   int end=atoi(v[3]),step=atoi(v[4]); long cpf=atol(v[5]); const char*ks=c>6?v[6]:""; char q[600]; FILE*h; char ln[200];
-  load(v[1],"assets.bin",0x500000); load(v[1],"engine.bin",0x910000); load(v[1],"low.bin",0x920000);
+  load(v[1],"assets.bin",0x500000); if(!access("build/sound1.bin",0)){ load(v[1],"sound1.bin",0x340000); load(v[1],"sound2.bin",0x462000); load(v[1],"sound3.bin",0x42a000); load(v[1],"sound4.bin",0x4f2000); } load(v[1],"engine.bin",0x910000); load(v[1],"low.bin",0x920000);
   sprintf(q,"%s/engine.sym",v[1]); h=fopen(q,"r"); unsigned a;char t,n[99]; while(fscanf(h,"%x %c %98s",&a,&t,n)==3){ if(!strcmp(n,"crash"))S_crash=a; if((t|32)=='t'&&ns<400){sym[ns].a=a;strncpy(sym[ns].n,n,39);ns++;} if(!strcmp(n,"idle_tick"))S_i1=a; if(!strcmp(n,"idle_flip"))S_i2=a; if(!strcmp(n,"native"))S_nat=a; if(!strcmp(n,"crashpc"))S_crashpc=a; if(!strcmp(n,"frames_drawn"))S_drawn=a; if(!strcmp(n,"keys"))S_ticks=a; } fclose(h);
-  if(getenv("WATCH"))sscanf(getenv("WATCH"),"%x-%x",&wa,&wb);
+  if(getenv("SNDWAV")){ wav=fopen(getenv("SNDWAV"),"wb"); fwrite(ln,1,44,wav); }
+  if(getenv("SNDLOG"))sndf=fopen(getenv("SNDLOG"),"w"); if(getenv("WATCH"))sscanf(getenv("WATCH"),"%x-%x",&wa,&wb);
   m68k_init(); m68k_set_cpu_type(M68K_CPU_TYPE_68020); m68k_pulse_reset(); if(getenv("TRAIL"))m68k_set_instr_hook_callback(instr_hook); m68k_set_reg(M68K_REG_SR,0x2700); m68k_set_reg(M68K_REG_PC,0x910000);
   long busy=0; unsigned last=0,shown=0;
-  while(frame<end){ int k=0; while(k<cpf){ int d=m68k_execute(cpf-k<2000?cpf-k:2000); k+=d; unsigned pc=m68k_get_reg(0,M68K_REG_PC); { int b=0; for(int i=1;i<ns;i++) if(sym[i].a<=pc&&sym[i].a>sym[b].a)b=i; if(pc<0x900000)gamec[pc>=0x240000]+=d; else sym[b].c+=d; } if((pc>=S_i1&&pc<S_i1+14)||(pc>=S_i2&&pc<S_i2+8))break; } busy+=k; frame++; if(!booted&&(intena&0x4000))booted=1;
+  while(frame<end){ int k=0; while(k<cpf){ kbase=k; int d=m68k_execute(cpf-k<2000?cpf-k:2000); k+=d; unsigned pc=m68k_get_reg(0,M68K_REG_PC); { int b=0; for(int i=1;i<ns;i++) if(sym[i].a<=pc&&sym[i].a>sym[b].a)b=i; if(pc<0x900000)gamec[pc>=0x240000]+=d; else sym[b].c+=d; } if((pc>=S_i1&&pc<S_i1+14)||(pc>=S_i2&&pc<S_i2+8))break; } busy+=k; frame++; kbase=0; aud_run(frame*59605.0); if(!booted&&(intena&0x4000))booted=1;
     { const char*p=ks; int from,to,per,len,key; for(int i=0;i<128;i++)mem[S_ticks+i]=0; while(sscanf(p,"%d-%d/%d/%d:%x",&from,&to,&per,&len,&key)==5){ if(frame>=from&&frame<to&&(frame-from)%per<len)mem[S_ticks+key]=1; p=strchr(p,',');if(!p)break;p++; } }
     vb_intreq|=0x20; irq(); if(L(S_drawn)!=last){last=L(S_drawn);shown++;}
     if(m68k_get_reg(0,M68K_REG_PC)>=S_crash&&m68k_get_reg(0,M68K_REG_PC)<S_crash+48){ printf("CRASH f%d pc %06x\n",frame,L(S_crashpc)); for(int i=0;i<16;i++)printf("%08x ",L(S_crashpc-64+i*4)); puts(""); return 1; }
     if(frame%step==0){ shot(v[2]); state(v[2]); printf("f%d%s blit words %ld pc %06x drawn %u bad %ld main %04x busy %ld\n",frame,L(S_nat)>>24?" NATIVE":"",blitw/step,m68k_get_reg(0,M68K_REG_PC),shown,nbad,m68k_read_disassembler_16(0x100000),busy/step); busy=blitw=0; if(getenv("PROF")){ printf("   master %ld slave %ld",gamec[0]/step,gamec[1]/step); gamec[0]=gamec[1]=0; for(int i=0;i<ns;i++){ if(sym[i].c/step>3000)printf(" %s %ld",sym[i].n,sym[i].c/step); sym[i].c=0; } puts(""); } fflush(stdout); shown=0; } }
+  if(wav){ unsigned hd[11]={0x46464952,36+wavn*4,0x45564157,0x20746d66,16,0x00020001,22050,88200,0x00100004,0x61746164,wavn*4}; rewind(wav); fwrite(hd,4,11,wav); fclose(wav); }
   if(wa)for(int t=0;t<2;t++)for(int i=0;i<0x10000;i++)if(wh[i][t])printf("%s %06x writes %ld first f%d\n",t?"slave":"master",i,wh[i][t],wf[i][t]);
   return 0; }

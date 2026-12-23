@@ -38,7 +38,13 @@ _start:	move.w	#0x2700,%sr
 	move.l	#0x10000,%d0
 	bsr	clear
 	lea	0x400000,%a0
-	move.l	#0xf2000,%d0
+	move.l	#0x2a000,%d0		| not the sound data at 0x42a000, 0x462000 and 0x4f2000
+	bsr	clear
+	lea	0x440000,%a0
+	move.l	#0x21000,%d0
+	bsr	clear
+	lea	0x4b0000,%a0
+	move.l	#0x42000,%d0
 	bsr	clear
 	lea	__bss,%a0
 	move.l	#__ebss,%d0
