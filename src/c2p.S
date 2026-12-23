@@ -354,3 +354,134 @@ tile_conv:
 2:	move.l	%d3,%d0
 	movem.l	(%sp)+,%d2-%d5/%a2-%a3
 	rts
+
+| void scan_rows(u16 *vram, u16 *shadow, u32 my, u32 rows, u32 c, u8 *flags): map rows my.. (of 64 cells), 38 cells from column c: flags[r]=1 where they differ
+	.globl	scan_rows
+	.type	scan_rows,@function
+scan_rows:
+	movem.l	%d2-%d7/%a2-%a5,-(%sp)
+	movem.l	44(%sp),%a2-%a3
+	movem.l	52(%sp),%d6-%d7
+	move.l	60(%sp),%d3
+	move.l	64(%sp),%a4
+	lsl.w	#7,%d6
+	moveq	#64,%d5
+	sub.w	%d3,%d5
+	lsr.w	#1,%d5			| longs before the wrap
+	moveq	#19,%d4
+	cmp.w	%d4,%d5
+	bls.s	1f
+	move.w	%d4,%d5
+1:	sub.w	%d5,%d4
+	subq.w	#1,%d4			| after it, -1
+	subq.w	#1,%d5
+	add.w	%d3,%d3			| byte offset of c
+	subq.w	#1,%d7
+2:	lea	(%a2,%d6.w),%a0
+	lea	(%a3,%d6.w),%a1
+	add.w	%d3,%a0
+	add.w	%d3,%a1
+	move.w	%d5,%d0
+3:	cmpm.l	(%a0)+,(%a1)+
+	dbne	%d0,3b
+	bne.s	5f
+	move.w	%d4,%d0
+	bmi.s	6f
+	lea	(%a2,%d6.w),%a0
+	lea	(%a3,%d6.w),%a1
+4:	cmpm.l	(%a0)+,(%a1)+
+	dbne	%d0,4b
+	beq.s	6f
+5:	move.b	#1,(%a4)
+6:	addq.l	#1,%a4
+	add.w	#128,%d6
+	and.w	#0x1fff,%d6
+	dbra	%d7,2b
+	movem.l	(%sp)+,%d2-%d7/%a2-%a5
+	rts
+
+| void fill8(u32 *d, u32 v, u32 n): n times 8 longs
+	.globl	fill8
+	.type	fill8,@function
+fill8:	movem.l	%d2-%d7/%a2-%a3,-(%sp)
+	move.l	36(%sp),%a0
+	move.l	40(%sp),%d1
+	move.l	44(%sp),%d0
+	move.l	%d1,%d2
+	move.l	%d1,%d3
+	move.l	%d1,%d4
+	move.l	%d1,%d5
+	move.l	%d1,%d6
+	move.l	%d1,%d7
+	move.l	%d1,%a2
+	lsl.l	#5,%d0
+	add.l	%d0,%a0
+	lsr.l	#5,%d0
+	subq.w	#1,%d0
+1:	movem.l	%d1-%d7/%a2,-(%a0)
+	dbra	%d0,1b
+	movem.l	(%sp)+,%d2-%d7/%a2-%a3
+	rts
+
+| u32 pick(Pen *p, u32 n, u32 rgb, u32 *sq, u32 k): a new colour, number k: every pen (rgb, distance, error, weight.w, colour.w) that is nearer
+| to it takes it; returns the index of the pen with the largest error, which is left in pickerr
+	.globl	pick,pickerr
+	.type	pick,@function
+pick:	movem.l	%d2-%d7/%a2-%a4,-(%sp)
+	move.l	40(%sp),%a0
+	move.l	44(%sp),%d7
+	move.l	52(%sp),%a1
+	move.l	56(%sp),%d6
+	moveq	#0,%d0			| sq points at the square of 0
+	move.b	51(%sp),%d0
+	neg.l	%d0
+	lea	(%a1,%d0.l*4),%a4		| blue
+	moveq	#0,%d0
+	move.b	50(%sp),%d0
+	neg.l	%d0
+	lea	(%a1,%d0.l*4),%a3		| green
+	moveq	#0,%d0
+	move.b	49(%sp),%d0
+	neg.l	%d0
+	lea	(%a1,%d0.l*4),%a2		| red
+	moveq	#0,%d0
+	moveq	#0,%d4			| largest error
+	move.w	%d7,%d5			| its place, counted down
+	subq.w	#1,%d7
+1:	move.b	2(%a0),%d0
+	move.l	(%a3,%d0.l*4),%d1
+	move.b	1(%a0),%d0
+	add.l	%d1,%d1
+	add.l	(%a2,%d0.l*4),%d1
+	move.b	3(%a0),%d0
+	add.l	%d1,%d1
+	add.l	(%a4,%d0.l*4),%d1
+	move.l	8(%a0),%d2
+	cmp.l	4(%a0),%d1
+	bcc.s	3f
+	move.l	%d1,4(%a0)
+	move.w	%d6,14(%a0)
+	move.l	#60000,%d2
+	cmp.l	%d2,%d1
+	bcs.s	2f
+	move.l	%d2,%d1
+2:	move.w	12(%a0),%d2
+	mulu.w	%d1,%d2
+	move.l	%d2,8(%a0)
+3:	cmp.l	%d4,%d2
+	bls.s	4f
+	move.l	%d2,%d4
+	move.w	%d7,%d5
+4:	lea	16(%a0),%a0
+	dbra	%d7,1b
+	move.l	%d4,pickerr
+	moveq	#0,%d0
+	move.w	46(%sp),%d0
+	subq.w	#1,%d0
+	sub.w	%d5,%d0
+	movem.l	(%sp)+,%d2-%d7/%a2-%a4
+	rts
+	.bss
+	.align	2
+pickerr:.long	0
+	.text

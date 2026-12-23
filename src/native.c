@@ -78,18 +78,19 @@ static u8 map_pen(u16 q,u16 p){                                       /* first u
 #define hist ((u16*)F(0x99a000))
 static u16 plist[1024]; static u16 npl;
 static inline void count(u16 p,u16 w){ if(!hist[p]){ if(npl>=1024)return; plist[npl++]=p; } hist[p]+=w; }
+typedef struct { u32 rgb,d,err; u16 w,c; } Pen;
+extern u32 pick(Pen *p,u32 n,u32 rgb,u32 *sq,u32 k),pickerr; extern void fill8(u32 *d,u32 v,u32 n);
 static void choose(u16 q){
-  u32 *col=(u32*)F(0x99d000); u16 *dd=(u16*)F(0x99e000),*hh=(u16*)F(0x99f000); Quant *z=Q+q; u16 i,k,n=npl,b=0; u32 worst=2000,best=0,v;
+  static const u8 root[]={1,1,2,2,2,3,3,3,3,3,4,4,4,4,4,4,4,5,5,5,5,5,5,5,5,5,6,6,6,6,6,6,6,6,6,6,6,7,7,7,7,7,7,7,7,7,7,7,7,7};   /* rounded up */
+  Pen *pen=(Pen*)F(0x99d000),*z0; Quant *z=Q+q; u16 i,k,n=npl,b=0; u32 worst=2000,best=0;
   if(n>96){ for(i=k=0;i<n;i++){ if(hist[plist[i]]>3)plist[k++]=plist[i]; else hist[plist[i]]=0; } n=k; }    /* rare ones get the nearest colour when drawn */
-  for(i=0;i<n;i++){ u16 h=hist[plist[i]],r=1; hist[plist[i]]=0; col[i]=target_rgb(plist[i]); dd[i]=60000; while(r<40&&r*r<h)r++; hh[i]=r; if(r>best){best=r;b=i;} }
+  for(i=0;i<n;i++){ u16 p=plist[i],h=hist[p],r; hist[p]=0; if(h<50)r=root[h]; else for(r=8;r<40&&r*r<h;r+=h>400&&r<20?4:1); pen[i].rgb=target_rgb(p); pen[i].d=0x7fffffff; pen[i].err=0; pen[i].w=r; pen[i].c=1; if(r>best){best=r;b=i;} }
   best=60000; z->n=0;
-  for(k=1;k<16&&n;k++){ u32 c; if(best<160)break; c=col[b]; z->rep[k]=plist[b]; z->rgb[k]=c; z->n=k; best=0;
-    for(i=0;i<n;i++){ u32 d=dist(c,col[i]); if(d<dd[i])dd[i]=d; v=(u32)dd[i]*hh[i]; if(v>best){best=v;b=i;} } }
-  { u32 *t; if(q==QHW){ t=HWT; k=4096; while(k--)*t++=0; hwver++; }
-    else { t=TB(q>=BANDS,q>=BANDS?q-BANDS:q); k=2048; while(k--)*t++=0;
-      if(q<BANDS){ t=(u32*)BOBT(q); k=1024; while(k--)*t++=0; bandver[q]=++bvgen; } } }
-  for(i=0;i<n;i++){ u32 e; set_map(q,plist[i],nearest(z,col[i],&e)); if(e>worst)worst=e; }
-  if(!++qver[q]){ u32 *t=TTG; for(i=0;i<4096;i++)*t++=0xffffffff; }
+  for(k=1;k<16&&n;k++){ u32 c; if(best<160)break; c=pen[b].rgb; z->rep[k]=plist[b]; z->rgb[k]=c; z->n=k; b=pick(pen,n,c,sqr,k); best=pickerr; }
+  if(q==QHW){ fill8(HWT,0,512); hwver++; }
+  else { fill8(TB(q>=BANDS,q>=BANDS?q-BANDS:q),0,256); if(q<BANDS){ fill8((u32*)BOBT(q),0,128); bandver[q]=++bvgen; } }
+  for(i=0,z0=pen;i<n;i++,z0++){ set_map(q,plist[i],z0->c); if(z0->d>worst)worst=z0->d; }
+  if(!++qver[q])fill8(TTG,0xffffffff,512);
   npl=0; z->tol=worst+(worst>>1); z->flag=0; z->cool=8<<z->runs; if(z->runs<3)z->runs++; paltodo[0]=paltodo[1]=1;
 }
 
@@ -188,6 +189,7 @@ static void damage(u8 b,u32 off,u16 w,u16 h){ Rect *r; if(ndmg[b]>=400){dmgfull[
 extern u32 first_diff(u32 *a,u32 *b,u32 n);
 static u16 ypos[3];                                                   /* map line shown at the top */
 static u16 map_row(u8 pf){ return ypos[pf]>>3; }
+static u32 whole[3];                                                  /* screen rows to draw whole */
 static void poison(u8 pf,u16 r0,u16 n); static void sky_poison(u16 r0,u16 n);
 static void blit_copy(u32 s,u32 d,u16 w,u16 h);
 /* Only the visible window of each buffer is valid: columns that leave it are forgotten, and when the scroll position wraps
@@ -202,29 +204,32 @@ static void window(u8 pf,u8 fresh){
   if(p>o){ c=o; e=p; } else { c=p+38; e=o+38; }
   for(;c<e;c++) for(i=0;i<npfl[pf];i++){ u32 b=((u32)pfl[pf][i]<<12)+(c&63); for(r=0;r<29;r++){ u32 q=b+((my+r)&63)*64; SHADOW[q]=~VRAM[q]; } }
 }
-static void update_cells(u8 pf){
-  static u8 mark[21][29]; u8 rows[29],nr=fine[pf]?29:28,f=fine[pf]; u16 left=(psx[pf]>>3)&~1,tx=left&63,my=map_row(pf),r,i,any=0;
-  if(!pf&&moved0){ moved0=0; damage(0,left,19,896); damage(1,left,19,896); }
-  if(full[pf]){ full[pf]=0;
-    for(r=0;r<nr;r++){ u16 c=left,e=left+38,m=(my+r)&63; rows[r]=1;
-      if(!f){ if(c&2){ draw_cells(pf,c,r,m,2); c+=2; } draw_row(pf,c,(e-c)>>2,r,m); c+=(e-c)&~3; if(c<e)draw_cells(pf,c,r,m,2); }
-      else while(c<e){ u16 n=!(c&2)&&c+4<=e?4:2; draw_cells(pf,c,r,m,n); c+=n; } }
-    for(i=0;i<npfl[pf];i++) for(r=0;r<nr;r++){ u32 o=((u32)pfl[pf][i]<<12)+((my+r)&63)*64; u32 *a=(u32*)(VRAM+o),*z=(u32*)(SHADOW+o); u16 k,x=tx>>1;      /* drawn: the window only */
-      for(k=19;k;k--){ z[x]=a[x]; x=(x+1)&31; } for(k=13;k;k--){ z[x]=~a[x]; x=(x+1)&31; } }
-    if(!pf){ damage(0,left,19,896); damage(1,left,19,896); }
-    return; }
-  for(i=0;i<npfl[pf];i++){ u32 base=(u32)pfl[pf][i]<<12;
-    for(r=0;r<nr;r++){ u32 *a,*s; u16 k,c=tx,at=0; u32 o=base+((my+r)&63)*64;
-      a=(u32*)(VRAM+o+c); s=(u32*)(SHADOW+o+c);
-      for(k=19;k;){ u16 run=(64-c)>>1; if(run>k)run=k; k-=run;
-        while(run){ u16 n=first_diff(a,s,run); if(n==run){at+=n;break;} a+=n+1; s+=n+1; run-=n+1; mark[at+n][r]=1; at+=n+1; any=1; }
-        c=0; a=(u32*)(VRAM+o); s=(u32*)(SHADOW+o); } } }
-  if(!any)return; for(r=0;r<nr;r++)rows[r]=0;
-  for(i=0;i<19;i++){ s16 st=-1; u16 c=left+i*2; for(r=0;r<=nr;r++){ u8 was;
-      if(r<nr&&(was=mark[i][r])){ mark[i][r]=0; rows[r]=1; if(!(c&2)&&mark[i+1][r]){ mark[i+1][r]=2; draw_cells(pf,c,r,(my+r)&63,4); } else if(was!=2)draw_cells(pf,c,r,(my+r)&63,2); if(st<0)st=r; }
-      else if(st>=0){ if(!pf){ u16 l0=st?st*8-f:0,l1=r*8-f; u32 o=(u32)l0*LINE+c; if(l1>224)l1=224; o=(u32)l0*LINE+c; damage(0,o,1,(l1-l0)*4); damage(1,o,1,(l1-l0)*4); } st=-1; } } }
+extern void scan_rows(u16 *v,u16 *s,u32 my,u32 rows,u32 c,u8 *flags);
+static void whole_row(u8 pf,u16 r,u16 left,u16 m){                    /* the window of one row, and note it as drawn */
+  u16 c=left,e=left+38,i,tx=left&63;
+  if(!fine[pf]){ if(c&2){ draw_cells(pf,c,r,m,2); c+=2; } draw_row(pf,c,(e-c)>>2,r,m); c+=(e-c)&~3; if(c<e)draw_cells(pf,c,r,m,2); }
+  else while(c<e){ u16 n=!(c&2)&&c+4<=e?4:2; draw_cells(pf,c,r,m,n); c+=n; }
+  for(i=0;i<npfl[pf];i++){ u32 o=((u32)pfl[pf][i]<<12)+m*64; u32 *a=(u32*)(VRAM+o),*z=(u32*)(SHADOW+o); u16 k,x=tx>>1;
+    for(k=19;k;k--){ z[x]=a[x]; x=(x+1)&31; } for(k=13;k;k--){ z[x]=~a[x]; x=(x+1)&31; } }
 }
-static void poison(u8 pf,u16 r0,u16 n){ u16 i,my=map_row(pf); if(pf)cdirty[0]=cdirty[1]=CHANGED; for(;n;n--,r0++) for(i=0;i<npfl[pf];i++){ u32 o=((u32)pfl[pf][i]<<12)+((my+r0)&63)*64; u16 k; for(k=0;k<64;k++)SHADOW[o+k]=~VRAM[o+k]; } }
+static void update_cells(u8 pf){
+  static u8 mark[21][30]; u8 rows[29],nr=fine[pf]?29:28,f=fine[pf]; u16 left=(psx[pf]>>3)&~1,tx=left&63,my=map_row(pf),r,i,lo=99,hi=0; u32 w=whole[pf];
+  if(!pf&&moved0){ moved0=0; damage(0,left,19,896); damage(1,left,19,896); }
+  if(full[pf]){ full[pf]=0; w=0x1fffffff; }
+  whole[pf]=0; w&=nr==29?0x1fffffff:0x0fffffff;
+  for(r=0;r<nr;r++) if(w>>r&1){ u16 r1=r; for(;r<nr&&w>>r&1;r++)whole_row(pf,r,left,(my+r)&63);
+    if(!pf){ u16 l0=r1?r1*8-f:0,l1=r*8-f; if(l1>224)l1=224; damage(0,(u32)l0*LINE+left,19,(l1-l0)*4); damage(1,(u32)l0*LINE+left,19,(l1-l0)*4); } }
+  if(w==(nr==29?0x1fffffff:0x0fffffff))return;
+  for(r=0;r<nr;r++)rows[r]=0;
+  for(i=0;i<npfl[pf];i++){ u32 o=(u32)pfl[pf][i]<<12; scan_rows(VRAM+o,SHADOW+o,my,nr,tx,rows); }
+  for(r=0;r<nr;r++) if(rows[r]){ if(w>>r&1){ rows[r]=0; continue; } if(lo==99)lo=r; hi=r;
+    for(i=0;i<npfl[pf];i++){ u32 o=((u32)pfl[pf][i]<<12)+((my+r)&63)*64; u32 *a=(u32*)(VRAM+o),*s=(u32*)(SHADOW+o); u16 k,x=tx>>1; for(k=0;k<19;k++){ if(a[x]!=s[x])mark[k][r]=1; x=(x+1)&31; } } }
+  if(lo==99)return;
+  for(i=0;i<19;i++){ s16 st=-1; u16 c=left+i*2; for(r=lo;r<=hi+1;r++){ u8 was;
+      if(r<=hi&&(was=mark[i][r])){ mark[i][r]=0; if(!(c&2)&&mark[i+1][r]){ mark[i+1][r]=2; draw_cells(pf,c,r,(my+r)&63,4); } else if(was!=2)draw_cells(pf,c,r,(my+r)&63,2); if(st<0)st=r; }
+      else if(st>=0){ if(!pf){ u16 l0=st?st*8-f:0,l1=r*8-f; u32 o; if(l1>224)l1=224; o=(u32)l0*LINE+c; damage(0,o,1,(l1-l0)*4); damage(1,o,1,(l1-l0)*4); } st=-1; } } }
+}
+static void poison(u8 pf,u16 r0,u16 n){ if(pf)cdirty[0]=cdirty[1]=CHANGED; for(;n;n--,r0++)if(r0<29)whole[pf]|=1L<<r0; }
 
 /* ---------- blitter ---------- */
 /* Blits are queued: the interrupt at the end of one starts the next, so the CPU goes on meanwhile. The picture is shown
