@@ -90,7 +90,7 @@ cache_on:
 
 | ---- hooks patched into the game ----
 	.text
-	.globl	hook_boot,hook_frame,hook_slave,hook_roz
+	.globl	hook_boot,hook_frame,hook_slave,hook_roz,hook_sndcmd
 | run C on the engine stack, keeping every game register
 	.macro	CCALL f
 	movem.l	%d0-%d7/%a0-%a6,-(%sp)
@@ -112,6 +112,11 @@ hook_roz:
 	st	roz_dirty
 	lea	0x4d0000,%a1
 	rts
+hook_sndcmd:
+	neg.w	%d1
+	movea.w	%d1,%a2
+	movea.w	(SROM+0x1212,%a2.l),%a2
+	jmp	(SROM+0x1206,%a2.l)
 hook_frame:
 	CCALL	engine_frame
 	jmp	0x4260

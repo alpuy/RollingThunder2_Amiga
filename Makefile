@@ -15,3 +15,9 @@ build/low.bin: build/engine.elf tools/build.py
 	python3 -I tools/build.py $(ROMDIR) build
 clean:
 	rm -rf build
+VASM ?= /home/user/rt2/vasm/vasmm68k_mot
+disk: build/low.bin src/loader.asm
+	mkdir -p build/disk/s
+	$(VASM) -quiet -Fhunkexe -nosym -o build/disk/rthun2 src/loader.asm
+	cp build/assets.bin build/engine.bin build/low.bin build/disk/
+	echo rthun2 > build/disk/s/startup-sequence

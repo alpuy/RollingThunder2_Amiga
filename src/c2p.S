@@ -1,7 +1,7 @@
-| void c2p(u8 *chunky, u8 *planes): 288x224 from a 304-byte wide buffer to 8 consecutive planes (40-byte rows)
+| Inner loops: chunky to planar (304-byte wide chunky buffer -> 8 consecutive planes, 40-byte rows) and tiles
 	.cpu 68020
 	.text
-	.globl	c2p
+	.globl	c2p_run,block_same,draw_opaque,draw_partial
 	.equ	PL,8960
 	.macro	MERGE a,b,s			| swap (b>>s) and a under d7
 	move.l	\b,%d6
@@ -33,13 +33,25 @@
 	MERGE	%d0,%d1,4
 	MERGE	%d2,%d3,4
 	.endm
-c2p:	move.l	4(%sp),%a0
+
+| void c2p_run(u8 *chunky, u8 *planes, u32 n): n blocks of 32x8 pixels side by side
+c2p_run:move.l	4(%sp),%a0
 	move.l	8(%sp),%a1
+	move.l	12(%sp),%d0
 	movem.l	%d2-%d7/%a2-%a6,-(%sp)
 	lea	3*PL(%a1),%a1
-	lea	224*40(%a1),%a6
-	move.l	%a6,endp
-1:	lea	36(%a1),%a6
+	lsl.l	#2,%d0
+	move.l	%d0,wid
+	moveq	#40,%d1
+	sub.l	%d0,%d1
+	move.l	%d1,dmod
+	lsl.l	#3,%d0
+	move.l	#304,%d1
+	sub.l	%d0,%d1
+	move.l	%d1,smod
+	move.w	#8,rows
+1:	move.l	%a1,%a6
+	add.l	wid(%pc),%a6
 2:	HALF	0
 	move.l	%d0,%a2
 	move.l	%d2,%a3
@@ -74,12 +86,120 @@ c2p:	move.l	4(%sp),%a0
 	addq.l	#4,%a1
 	cmpa.l	%a6,%a1
 	bne	2b
-	lea	16(%a0),%a0
-	addq.l	#4,%a1
-	cmpa.l	endp,%a1
+	add.l	smod(%pc),%a0
+	add.l	dmod(%pc),%a1
+	subq.w	#1,rows
 	bne	1b
 	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
-	.bss
 	.align	2
-endp:	.long	0
+wid:	.long	0
+smod:	.long	0
+dmod:	.long	0
+rows:	.word	0
+
+| u32 block_same(u8 *a, u8 *b): 32x8 pixels equal?
+block_same:
+	move.l	4(%sp),%a0
+	move.l	8(%sp),%a1
+	moveq	#7,%d1
+1:	cmpm.l	(%a0)+,(%a1)+
+	bne.s	2f
+	cmpm.l	(%a0)+,(%a1)+
+	bne.s	2f
+	cmpm.l	(%a0)+,(%a1)+
+	bne.s	2f
+	cmpm.l	(%a0)+,(%a1)+
+	bne.s	2f
+	cmpm.l	(%a0)+,(%a1)+
+	bne.s	2f
+	cmpm.l	(%a0)+,(%a1)+
+	bne.s	2f
+	cmpm.l	(%a0)+,(%a1)+
+	bne.s	2f
+	cmpm.l	(%a0)+,(%a1)+
+	bne.s	2f
+	lea	304-32(%a0),%a0
+	lea	304-32(%a1),%a1
+	dbra	%d1,1b
+	moveq	#1,%d0
+	rts
+2:	moveq	#0,%d0
+	rts
+
+| void draw_opaque(list of {dst,src}, ended by 0)
+draw_opaque:
+	move.l	4(%sp),%a1
+	movem.l	%d2-%d7/%a2-%a3,-(%sp)
+	lea	304.w,%a3
+	bra.s	2f
+1:	move.l	(%a1)+,%a0
+	movem.l	(%a0)+,%d0-%d7
+	move.l	%d0,(%a2)
+	move.l	%d1,4(%a2)
+	move.l	%d2,304(%a2)
+	move.l	%d3,308(%a2)
+	move.l	%d4,608(%a2)
+	move.l	%d5,612(%a2)
+	move.l	%d6,912(%a2)
+	move.l	%d7,916(%a2)
+	movem.l	(%a0),%d0-%d7
+	move.l	%d0,1216(%a2)
+	move.l	%d1,1220(%a2)
+	move.l	%d2,1520(%a2)
+	move.l	%d3,1524(%a2)
+	move.l	%d4,1824(%a2)
+	move.l	%d5,1828(%a2)
+	move.l	%d6,2128(%a2)
+	move.l	%d7,2132(%a2)
+2:	move.l	(%a1)+,%d0
+	move.l	%d0,%a2
+	bne.s	1b
+	movem.l	(%sp)+,%d2-%d7/%a2-%a3
+	rts
+
+| void draw_partial(list of {dst,src,mask}); transparent source pixels are 0
+draw_partial:
+	move.l	4(%sp),%a1
+	movem.l	%d2-%d5/%a2-%a4,-(%sp)
+	lea	nibmask(%pc),%a4
+	moveq	#15,%d5
+	bra.s	9f
+1:	move.l	(%a1)+,%a0
+	move.l	(%a1)+,%a3
+	moveq	#7,%d4
+2:	moveq	#0,%d0
+	move.b	(%a3)+,%d0
+	beq.s	8f
+	move.l	%d0,%d1
+	lsr.w	#4,%d0
+	beq.s	4f
+	cmp.w	%d5,%d0
+	beq.s	3f
+	move.l	(%a4,%d0.w*4),%d2
+	and.l	(%a2),%d2
+	or.l	(%a0),%d2
+	move.l	%d2,(%a2)
+	bra.s	4f
+3:	move.l	(%a0),(%a2)
+4:	and.w	%d5,%d1
+	beq.s	8f
+	cmp.w	%d5,%d1
+	beq.s	5f
+	move.l	(%a4,%d1.w*4),%d2
+	and.l	4(%a2),%d2
+	or.l	4(%a0),%d2
+	move.l	%d2,4(%a2)
+	bra.s	8f
+5:	move.l	4(%a0),4(%a2)
+8:	addq.l	#8,%a0
+	lea	304(%a2),%a2
+	dbra	%d4,2b
+9:	move.l	(%a1)+,%d0
+	move.l	%d0,%a2
+	bne.s	1b
+	movem.l	(%sp)+,%d2-%d5/%a2-%a4
+	rts
+	.align	2
+nibmask:.long	0xffffffff,0xffffff00,0xffff00ff,0xffff0000,0xff00ffff,0xff00ff00,0xff0000ff,0xff000000
+	.long	0x00ffffff,0x00ffff00,0x00ff00ff,0x00ff0000,0x0000ffff,0x0000ff00,0x000000ff,0

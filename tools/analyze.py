@@ -10,6 +10,9 @@ def trace(f):
     while 1:
         d,code,bad,ind=run(f,seen);t=find(d,code)
         new={x for k,v in t.items() if k is not None for x in v}
+        if f.startswith('slave'):   # sound command dispatcher: word table at $1212, offsets from $1206
+            w=lambda a:int.from_bytes(d[a:a+2],'big',signed=True);end=min(0x1206+w(0x1214+2*i) for i in range(3))
+            new|={0x1206+w(x) for x in range(0x1214,end,2)}
         n0=len(starts);st,un=state_tables(d,code,starts)
         new|={x for t0,h,v in st.values() for x in v}
         if new<=seen and len(starts)==n0:return d,code,bad,ind,{**t,None:t.get(None,[])+un},st
