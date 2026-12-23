@@ -1,7 +1,7 @@
 /* Sound: replaces the 6809 program. Plays the sequences made by tools/sndconv.py on the four Paula channels.
    Samples stay in fast RAM; every channel loops over a small chip ring that sound_tick refills ahead of the play position.
    Requests use the arcade protocol in DPRAM: flag bit 6 = start, 0x80 = playing, 0 = free, bit 1 = fade out, bit 0 = quiet. */
-#define SDIR   ((u32*)0x462000)                 /* 'RT2S', samples, then {pointer,length,loop}, then [bank][group][code] */
+#define SDIR   ((u32*)F(0x462000))                 /* 'RT2S', samples, then {pointer,length,loop}, then [bank][group][code] */
 #define RING(c) ((u8*)0x24800+(c)*RLEN)
 #define RLEN   2048
 #define AUD(c,r) CUST(0xa0+(c)*16+(r))
@@ -26,7 +26,7 @@ static void put(Voice *v,u16 c,u16 n){                    /* appends n samples t
 static void note(Voice *v,u16 c,u16 s,u16 per,u16 vol,u16 own){
   u32 *e=sdir+4+s*3;
   if(v->on&&!v->start&&v->per>oldper) oldper=v->per;
-  v->d=(const s8*)e[0]; v->len=e[1]; v->loop=e[2]; v->pos=0; v->lead=0; v->tail=-1; v->rem=0; v->wr=0; v->per=per; v->vol=vol; v->own=own; v->on=1; v->start=1;
+  v->d=(const s8*)F(e[0]); v->len=e[1]; v->loop=e[2]; v->pos=0; v->lead=0; v->tail=-1; v->rem=0; v->wr=0; v->per=per; v->vol=vol; v->own=own; v->on=1; v->start=1;
   dmaoff|=1<<c;
 }
 static void stop(Player *p,u16 n){ u16 c; for(c=0;c<4;c++) if(vo[c].own==n&&vo[c].on){ quiet(c); vo[c].own=0; vo[c].start=0; dmaoff&=~(1<<c); } if(p->on){ p->on=0; *p->flag=0; } }
@@ -48,12 +48,12 @@ static void play(Player *p,u16 n){
 }
 static void request(u16 g,u16 s,volatile u16 *f){          /* g: 0 = $200, 1 = $400, 2 = $800 */
   u8 code=f[-1]; u32 *t=scmd+g*0x60; u32 a; u16 n; Player *p;
-  if(*(volatile u16*)0x460ff2&0x80) t+=3*0x60;
+  if(*(volatile u16*)F(0x460ff2)&0x80) t+=3*0x60;
   a=code<0x60?t[code]:0; n=g==1&&s<5||g==0&&s==7?0:(s==4||s==5)?1:2; p=&pl[n];
   if(n==0&&g==0&&p->on&&p->flag!=f){ *f=0; return; }
   stop(p,n);
   if(!a){ *f=0; return; }
-  p->p=(const u8*)a; p->wait=0; p->on=1; p->chan=n==1?3:2; p->flag=f; *f=0x80; if(!n) fade=0;
+  p->p=(const u8*)F(a); p->wait=0; p->on=1; p->chan=n==1?3:2; p->flag=f; *f=0x80; if(!n) fade=0;
 }
 void sound_tick(void){
   u16 e,d,c,i; u32 cck; Voice *v;
@@ -64,7 +64,7 @@ void sound_tick(void){
   e=eclock(); d=snd_e-e; snd_e=e; cck=(u32)d*5; oldper=0; dmaoff=0;
   for(c=0,v=vo;c<4;c++,v++) if(v->on){ u32 k; v->rem+=cck; k=v->rem/v->per; v->rem-=k*v->per; v->lead-=k; if(v->tail>=0){ v->tail-=k; if(v->tail<0){ quiet(c); v->own=0; continue; } }
     if(v->lead<0){ v->wr=(v->wr-v->lead)&(RLEN-1); v->lead=0; } }              /* late: go on from the play position */
-  { static const u16 base[3]={0x200,0x400,0x800}; for(i=0;i<3;i++){ volatile u16 *f=(volatile u16*)(0x460022+base[i]); for(c=0;c<8;c++,f+=2) if(*f&0x40) request(i,c,f); } }
+  { static const u16 base[3]={0x200,0x400,0x800}; for(i=0;i<3;i++){ volatile u16 *f=(volatile u16*)(F(0x460022)+base[i]); for(c=0;c<8;c++,f+=2) if(*f&0x40) request(i,c,f); } }
   for(i=0;i<3;i++) if(pl[i].on&&!(*pl[i].flag&0xc0)) stop(&pl[i],i);
   if(pl[0].on){ u16 f=*pl[0].flag,o=fade; if(f&2){ if(++fade>=256) { stop(&pl[0],0); fade=0; } } else fade=f&1?192:0; if(fade!=o) for(c=0;c<4;c++) if(vo[c].on) set_vol(c); }
   for(i=0;i<3;i++) play(&pl[i],i);

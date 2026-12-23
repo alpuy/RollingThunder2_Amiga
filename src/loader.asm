@@ -1,10 +1,14 @@
-; Rolling Thunder 2 loader (AmigaDOS executable). Loads the data at its fixed addresses, stops the OS, starts the engine.
-; Needs 2 MB chip + 8 MB fast RAM at $200000-$9FFFFF.
+; Rolling Thunder 2 loader (AmigaDOS executable). Finds an 8 MB block of fast RAM anywhere (Zorro II or a 32-bit card),
+; loads the data there, corrects the addresses in it (reloc.bin), stops the OS and starts the engine.
+; The files are made for a block at $200000. LOW: its first part is only filled by the engine, once the OS is gone, so it
+; may still be in use now; only the rest has to be free.
 	machine	68020
 _LVOForbid=-132
+_LVOPermit=-138
 _LVOSupervisor=-30
 _LVOAllocAbs=-204
 _LVOFreeMem=-210
+_LVOCacheClearU=-636
 _LVOOpenLibrary=-552
 _LVOCloseLibrary=-414
 _LVOOpen=-30
@@ -14,8 +18,11 @@ _LVOOutput=-60
 _LVOWrite=-48
 _LVOLoadView=-222
 _LVOWaitTOF=-270
-BASE=$340000
+MemList=322
+LOW=$140000
 SIZE=$6c0000
+BLOCK=$800000
+RELOC=$7ec000				; where the list goes, past the end of low.bin
 	section	code,code
 start:	move.l	4.w,a6
 	lea	dosname(pc),a1
@@ -28,18 +35,47 @@ start:	move.l	4.w,a6
 	moveq	#39,d0
 	jsr	_LVOOpenLibrary(a6)
 	move.l	d0,a4
-	lea	msg_mem(pc),a3
-	move.l	#SIZE,d0
-	lea	BASE,a1
-	jsr	_LVOAllocAbs(a6)
+	lea	msg_os(pc),a3
 	tst.l	d0
 	beq	fail
+; every fast memory region, best first: blocks on 64 KB limits from its end down
+	jsr	_LVOForbid(a6)
+	move.l	MemList(a6),a2
+.region:tst.l	(a2)
+	beq.s	.none
+	btst	#2,15(a2)			; mh_Attributes: MEMF_FAST
+	beq.s	.nextr
+	move.l	20(a2),d2			; mh_Lower
+	clr.w	d2				; the list header takes the first bytes
+	move.l	24(a2),d3			; mh_Upper
+	addq.l	#7,d3
+	sub.l	#BLOCK,d3
+	bcs.s	.nextr
+	clr.w	d3
+.try:	cmp.l	d2,d3
+	bcs.s	.nextr
+	move.l	d3,a1
+	add.l	#LOW,a1
+	move.l	#SIZE,d0
+	jsr	_LVOAllocAbs(a6)
+	tst.l	d0
+	bne.s	.found
+	sub.l	#$10000,d3
+	bcc.s	.try
+.nextr:	move.l	(a2),a2
+	bra.s	.region
+.none:	jsr	_LVOPermit(a6)
+	lea	msg_mem(pc),a3
+	bra	fail
+.found:	jsr	_LVOPermit(a6)
+	move.l	d3,d4				; d4: the block
 	lea	msg_load(pc),a3
 	bsr	print
 	lea	files(pc),a2
-.next:	move.l	(a2)+,d3		; address
-	beq.s	.go
-	move.l	(a2)+,d7		; size
+.next:	move.l	(a2)+,d3			; offset in the block
+	beq.s	.fix
+	add.l	d4,d3
+	move.l	(a2)+,d7			; size
 	move.l	a2,d1
 .skip:	tst.b	(a2)+
 	bne.s	.skip
@@ -64,11 +100,23 @@ start:	move.l	4.w,a6
 	bgt.s	.next
 	bra.s	.err
 .bad:	exg	a5,a6
-.err:	lea	BASE,a1
+.err:	move.l	d4,a1
+	add.l	#LOW,a1
 	move.l	#SIZE,d0
 	jsr	_LVOFreeMem(a6)
 	lea	msg_file(pc),a3
 	bra	fail
+; add the distance to every address in the list
+.fix:	move.l	d4,d1
+	sub.l	#$200000,d1
+	move.l	d4,a0
+	add.l	#RELOC,a0
+.rel:	move.l	(a0)+,d0
+	beq.s	.go
+	move.l	d4,a1
+	add.l	d0,a1
+	add.l	d1,(a1)
+	bra.s	.rel
 .go:	exg	a4,a6
 	sub.l	a1,a1
 	jsr	_LVOLoadView(a6)
@@ -76,10 +124,13 @@ start:	move.l	4.w,a6
 	jsr	_LVOWaitTOF(a6)
 	exg	a4,a6
 	jsr	_LVOForbid(a6)
+	jsr	_LVOCacheClearU(a6)
+	move.l	d4,a3
+	add.l	#$710000,a3			; the engine
 	lea	super(pc),a5
 	jsr	_LVOSupervisor(a6)
 super:	move.w	#$2700,sr
-	jmp	$910000
+	jmp	(a3)
 fail:	bsr	print
 	move.l	a5,a1
 	jsr	_LVOCloseLibrary(a6)
@@ -97,31 +148,35 @@ print:	exg	a5,a6
 .w:	jsr	_LVOWrite(a6)
 	exg	a5,a6
 	rts
-files:	dc.l	$340000,$c0000
+files:	dc.l	$140000,$c0000
 	dc.b	"sound1.bin",0
 	even
-	dc.l	$462000,$4e000
+	dc.l	$262000,$4e000
 	dc.b	"sound2.bin",0
 	even
-	dc.l	$42a000,$16000
+	dc.l	$22a000,$16000
 	dc.b	"sound3.bin",0
 	even
-	dc.l	$4f2000,$e000
+	dc.l	$2f2000,$e000
 	dc.b	"sound4.bin",0
 	even
-	dc.l	$500000,$410000
+	dc.l	$300000,$410000
 	dc.b	"assets.bin",0
 	even
-	dc.l	$910000,$10000
+	dc.l	$710000,$10000
 	dc.b	"engine.bin",0
 	even
-	dc.l	$920000,$d0000
+	dc.l	$720000,$d0000
 	dc.b	"low.bin",0
+	even
+	dc.l	RELOC,$8000
+	dc.b	"reloc.bin",0
 	even
 	dc.l	0
 dosname:dc.b	"dos.library",0
 gfxname:dc.b	"graphics.library",0
 msg_load:dc.b	"Rolling Thunder 2 - loading...",10,0
-msg_mem:dc.b	"Needs 8 MB of fast RAM free at $200000-$9FFFFF.",10,"Boot without extra programs and try again.",10,0
+msg_mem:dc.b	"Needs 8 MB of fast RAM in one piece, 6.75 MB of it free.",10,"Boot without extra programs and try again.",10,0
+msg_os:	dc.b	"Needs AGA and Kickstart 3.0 or later.",10,0
 msg_file:dc.b	"Cannot read the game data files.",10,0
 	END

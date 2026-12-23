@@ -16,11 +16,11 @@
 #define NLG 88
 #define SPRP(b,c) (0x028000+(b)*0x9000+(c)*0x1200)
 #define NCOP(b)   ((u16*)(0x03a000+(b)*0x2000))
-#define TB(pf,band) ((u32*)(0x920000+(u32)((pf)*14+(band))*0x2000))   /* tile pen -> plane bits */
-#define BOBT(band)  ((u8*)(0x958000+(u32)(band)*0x1000))              /* sprite pen -> colour, per band */
-#define HWT    ((u32*)0x966000)                                       /* sprite pen -> plane bits, hardware sprites */
-#define SHADOW ((u16*)0x96a000)                                       /* map cells as last drawn, 4 layers */
-#define HWCACHE 0x972000                                              /* 256 sprites: 32 rows of mask + 4 planes */
+#define TB(pf,band) ((u32*)(F(0x920000)+(u32)((pf)*14+(band))*0x2000))   /* tile pen -> plane bits */
+#define BOBT(band)  ((u8*)(F(0x958000)+(u32)(band)*0x1000))              /* sprite pen -> colour, per band */
+#define HWT    ((u32*)F(0x966000))                                       /* sprite pen -> plane bits, hardware sprites */
+#define SHADOW ((u16*)F(0x96a000))                                       /* map cells as last drawn, 4 layers */
+#define HWCACHE F(0x972000)                                              /* 256 sprites: 32 rows of mask + 4 planes */
 /* a third scroll speed: far layers and the masked middle ones are merged by the blitter into a small buffer */
 #define FARP  0x17e000
 #define MIDM  0x196800
@@ -36,15 +36,15 @@ typedef struct { u16 rep[16]; u32 rgb[16]; u8 n,flag; u16 cool,runs; u32 tol; } 
 static Quant Q[BANDS*2+1];                                            /* front bands, back bands, hardware sprites */
 #define QHW (BANDS*2)
 typedef struct { u16 off,w,h; } Rect;                                 /* off: byte offset / 2 */
-#define dmg ((Rect(*)[400])0x9f8000)
+#define dmg ((Rect(*)[400])F(0x9f8000))
  static u16 ndmg[2]; static u8 dmgfull[2];
 static u8 native; static u8 pfl[3][4],npfl[3]; static s16 psx[3];     /* layers of each playfield, bottom first; 2 = far part of the back one */
 static u8 three,sky,newset; static u16 compver; static u8 rowstate[3][28]; static u16 skyshadow[28*36];
 static u32 lastrgb[2][BANDS*2+1][16]; static u8 paltodo[2];
 static u16 hwver; static u16 nframe;
 static u8 qver[BANDS*2+1],fine[3];                                    /* fine: lines the first map row is cut */
-#define TTG ((u32*)0x9a8000)                                          /* converted tiles (in the CPU renderer's buffers) */
-#define TDT 0x9ac000
+#define TTG ((u32*)F(0x9a8000))                                          /* converted tiles (in the CPU renderer's buffers) */
+#define TDT F(0x9ac000)
 static u16 hudshadow[28*36]; static u8 hudused[28]; static u16 hudver[28],bandver[BANDS];
 
 /* Moving up or down: what is drawn is shifted by whole bands with the blitter and every band keeps its colours, so
@@ -75,11 +75,11 @@ static u8 map_pen(u16 q,u16 p){                                       /* first u
   set_map(q,p,s); return s;
 }
 /* choose the 15 colours of a band again from pen counts */
-#define hist ((u16*)0x99a000)
+#define hist ((u16*)F(0x99a000))
 static u16 plist[1024]; static u16 npl;
 static inline void count(u16 p,u16 w){ if(!hist[p]){ if(npl>=1024)return; plist[npl++]=p; } hist[p]+=w; }
 static void choose(u16 q){
-  u32 *col=(u32*)0x99d000; u16 *dd=(u16*)0x99e000,*hh=(u16*)0x99f000; Quant *z=Q+q; u16 i,k,n=npl,b=0; u32 worst=2000,best=0,v;
+  u32 *col=(u32*)F(0x99d000); u16 *dd=(u16*)F(0x99e000),*hh=(u16*)F(0x99f000); Quant *z=Q+q; u16 i,k,n=npl,b=0; u32 worst=2000,best=0,v;
   if(n>96){ for(i=k=0;i<n;i++){ if(hist[plist[i]]>3)plist[k++]=plist[i]; else hist[plist[i]]=0; } n=k; }    /* rare ones get the nearest colour when drawn */
   for(i=0;i<n;i++){ u16 h=hist[plist[i]],r=1; hist[plist[i]]=0; col[i]=target_rgb(plist[i]); dd[i]=60000; while(r<40&&r*r<h)r++; hh[i]=r; if(r>best){best=r;b=i;} }
   best=60000; z->n=0;
@@ -114,7 +114,7 @@ static void tile_planes(u16 q,u16 code,u16 bank,u32 *out,u8 cls){      /* put a 
   m=SHA+(u32)code*8; for(y=8;y;y--,out++,r++){ u32 w=*m++; w|=w<<8; w|=w<<16; *out=(*out&~w)|(*r&w); }
 }
 static u32 cmask[2];
-#define QST(pf,r,c) ((u8*)0x9a5800)[((u16)(pf)*29+(r))*28+((c)>>2)]    /* what 4 cells hold: 1 nothing, 2 mask all set, 0 anything */
+#define QST(pf,r,c) ((u8*)F(0x9a5800))[((u16)(pf)*29+(r))*28+((c)>>2)]    /* what 4 cells hold: 1 nothing, 2 mask all set, 0 anything */
 static u8 full[3],vmove,moved0; static s16 objdy;                           /* redraw the whole window; lines the objects are off by */
 static const u32 no_tile[8]={0,0,0,0,0,0,0,0};
 static u32 *cell_rows(u8 pf,u16 c,u16 my,u16 q,u16 q2,u16 cut,u8 msk,u32 *b){                     /* one map cell, all layers, 8 rows */
@@ -227,7 +227,7 @@ static void poison(u8 pf,u16 r0,u16 n){ u16 i,my=map_row(pf); for(;n;n--,r0++) f
 /* Blits are queued: the interrupt at the end of one starts the next, so the CPU goes on meanwhile. The picture is shown
    once the queue is empty. Only code that touches what a queued blit uses must call blit_wait. */
 typedef struct { u16 con0,con1,cm,bm,am,dm; u32 c,b,a,d; u16 size,pad; } Blit;
-#define BLITQ 0x9cc000                                                /* 256 entries of 32 bytes; also in start.S */
+#define BLITQ F(0x9cc000)                                                /* 256 entries of 32 bytes; also in start.S */
 volatile u16 blq_head,blq_tail; volatile u8 blq_on;
 void __attribute__((noinline)) blit_wait(void){ while(blq_on); }
 static __attribute__((noinline)) void blit(u16 con0,u16 con1,u32 a,s16 am,u32 bb,s16 bm,u32 c,s16 cm,u32 d,s16 dm,u16 size){
@@ -334,7 +334,7 @@ static __attribute__((noinline)) u32 *behind(Obj *o,u32 *im){                   
 static u32 *sprend[2][8];
 extern void compose(u32 *dst,u32 *im,u32 rows,u32 dx);                /* 64-pixel rows of 4 planes */
 static __attribute__((noinline)) void hw_sprites(u8 b){
-  u32 *cb=(u32*)0x9a0000; u16 i,j,c; u8 order[16];
+  u32 *cb=(u32*)F(0x9a0000); u16 i,j,c; u8 order[16];
   for(i=0;i<nblk;i++){ for(j=i;j&&blk[order[j-1]].y0>blk[i].y0;j--)order[j]=order[j-1]; order[j]=i; }
   for(c=0;c<4;c++){ u32 *e=(u32*)SPRP(b,c*2),*d=(u32*)SPRP(b,c*2+1);
     for(i=0;i<nblk;i++){ Block *k=blk+order[i]; u16 h=k->y1-k->y0,n; u32 *p=cb; u32 pos,ctl; if(k->ch!=c)continue;
@@ -350,8 +350,8 @@ static __attribute__((noinline)) void hw_sprites(u8 b){
 /* blitter objects: planar images cached in chip RAM */
 typedef struct { u32 k1,k2; u16 ver,used; u8 w; } Bob;
 static Bob bobs[NSM+NLG];
-#define ROZVER(i) ((u16*)0x9a5000+(i)*8)                               /* and the colour versions they were drawn with */
-#define ROZCODES(i) ((u16*)0x9a2000+(i)*64)                           /* plane cells drawn in each large slot */
+#define ROZVER(i) ((u16*)F(0x9a5000)+(i)*8)                               /* and the colour versions they were drawn with */
+#define ROZCODES(i) ((u16*)F(0x9a2000)+(i)*64)                           /* plane cells drawn in each large slot */
 static void roz_row(u16 *m,u16 *k,s16 y,s16 y0,s16 y1,u8 split,u8 bank,u8 *a,u32 sz){             /* a whole row of 8 cells */
   u32 px[8][8],*b[8]; u8 mk[8][8]; u16 c,j,j0=y<y0?y0-y:0,j1=y+8>y1?y1-y:8; u8 *t=BOBT(SL[(y+j0)>>4])+(bank<<8);
   if(j0>=j1)return;
@@ -580,7 +580,7 @@ static void native_enter(void){
   u32 *p,n; u16 i; Rect *r;
   idle_flip(); blit_wait(); COPPER[5]=0x0201;
   p=(u32*)BACKP; n=(0x71000-0x40000)/4; while(n--)*p++=0;
-  p=(u32*)0x920000; n=0x84000/4; while(n--)*p++=0;
+  p=(u32*)F(0x920000); n=0x84000/4; while(n--)*p++=0;
   backp=BACKP; shift[0]=shift[1]=shift[2]=0; moved0=0; full[0]=full[1]=full[2]=0;
   for(i=0;i<=QHW;i++){ SL[i]=i; bandver[i<BANDS?i:0]=++bvgen; Q[i].n=0; Q[i].flag=0; Q[i].cool=8; Q[i].runs=0; Q[i].tol=3000; }
   for(i=0;i<256;i++)hwtag[i]=0xffffffff; for(i=0;i<NSM+NLG;i++){ bobs[i].k1=0xffffffff; bobs[i].used=nframe-1000; }
@@ -592,7 +592,7 @@ static void native_enter(void){
   native_copper(0); native_copper(1); dmgfull[0]=dmgfull[1]=1; ndmg[0]=ndmg[1]=0; paltodo[0]=paltodo[1]=1;
   poison(0,0,29); poison(1,0,29); poison(2,0,29); compver++; sky_poison(0,28); newset=1; native=2;
 }
-static void native_leave(void){ u8 *q=(u8*)chg; u16 k=sizeof chg; idle_flip(); blit_wait(); CUST(0x9a)=0x0040; CUST(0x96)=0x0020; make_copper(); COPPER[5]=0x0201; CUSTL(0x80)=(u32)COPPER; CUST(0x88)=0; while(k--)*q++=1; { u32 *p=(u32*)0x9a8000,n=0x28000/4; while(n--)*p++=0; p=(u32*)SCR(0); n=2*0x12000/4; while(n--)*p++=0; } flush_colors(); make_copper(); set_screen(0); native=0; }
+static void native_leave(void){ u8 *q=(u8*)chg; u16 k=sizeof chg; idle_flip(); blit_wait(); CUST(0x9a)=0x0040; CUST(0x96)=0x0020; make_copper(); COPPER[5]=0x0201; CUSTL(0x80)=(u32)COPPER; CUST(0x88)=0; while(k--)*q++=1; { u32 *p=(u32*)F(0x9a8000),n=0x28000/4; while(n--)*p++=0; p=(u32*)SCR(0); n=2*0x12000/4; while(n--)*p++=0; } flush_colors(); make_copper(); set_screen(0); native=0; }
 static void render_native(u8 b){
   u16 i,p; nframe++;
   if(pal_dirty){ pal_dirty=0; paltodo[0]=paltodo[1]=1; }

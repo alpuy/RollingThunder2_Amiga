@@ -2,13 +2,13 @@
 	.cpu 68020
 	.equ CUSTOM,0xdff000
 	.equ MSTACK,0x10fe00
-	.equ SROM,0x240000
-	.equ SSTACK,0x26fff0
-	.equ LOWTMP,0x920000
+#define SROM FB+0x240000
+#define SSTACK FB+0x26fff0
+#define LOWTMP FB+0x920000
 	.section .start,"ax"
 	.globl _start
 _start:	move.w	#0x2700,%sr
-	lea	0x9ff000,%sp			| boot stack: BSS (and estack) get cleared below
+	lea	FB+0x9ff000,%sp			| boot stack: BSS (and estack) get cleared below
 	lea	CUSTOM,%a5
 	move.w	#0x7fff,0x9a(%a5)
 	move.w	#0x7fff,0x9c(%a5)
@@ -19,10 +19,10 @@ _start:	move.w	#0x2700,%sr
 	movec	%d0,%cacr
 	| place the game's own data at the addresses the arcade code expects
 	lea	LOWTMP,%a0
-	lea	0x200000,%a1
+	lea	FB+0x200000,%a1
 	move.l	#0x40000,%d0
 	bsr	copy
-	lea	0x300000,%a1
+	lea	FB+0x300000,%a1
 	move.l	#0x40000,%d0
 	bsr	copy
 	lea	SROM,%a1
@@ -34,16 +34,16 @@ _start:	move.w	#0x2700,%sr
 	lea	0x100000,%a0
 	move.l	#0x10000,%d0
 	bsr	clear
-	lea	0x260000,%a0
+	lea	FB+0x260000,%a0
 	move.l	#0x10000,%d0
 	bsr	clear
-	lea	0x400000,%a0
-	move.l	#0x2a000,%d0		| not the sound data at 0x42a000, 0x462000 and 0x4f2000
+	lea	FB+0x400000,%a0
+	move.l	#0x2a000,%d0		| not the sound data at FB+0x42a000, FB+0x462000 and FB+0x4f2000
 	bsr	clear
-	lea	0x440000,%a0
+	lea	FB+0x440000,%a0
 	move.l	#0x21000,%d0
 	bsr	clear
-	lea	0x4b0000,%a0
+	lea	FB+0x4b0000,%a0
 	move.l	#0x42000,%d0
 	bsr	clear
 	lea	__bss,%a0
@@ -108,15 +108,15 @@ cache_on:
 	.endm
 hook_boot:
 	CCALL	engine_boot
-	tst.w	0x409002
+	tst.w	FB+0x409002
 	rts
 hook_slave:
 	CCALL	slave_main
-	tst.w	0x409002
+	tst.w	FB+0x409002
 	rts
 hook_roz:
 	st	roz_dirty
-	lea	0x4d0000,%a1
+	lea	FB+0x4d0000,%a1
 	rts
 | palette upload of one 256-pen bank: %a0 = colours after fading, %a1 = destination, 2(%a6) = colours before fading
 hook_pal:
@@ -171,7 +171,7 @@ call_sub:
 	rts
 
 | ---- Amiga interrupts ----
-	.equ BLITQ,0x9cc000
+#define BLITQ FB+0x9cc000
 int3:	movem.l	%d0-%d1/%a0-%a1,-(%sp)
 	btst	#6,0xdff01f
 	beq.s	3f

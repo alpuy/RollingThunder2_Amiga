@@ -2,28 +2,30 @@
 typedef unsigned char u8; typedef unsigned short u16; typedef unsigned int u32;
 typedef signed char s8; typedef signed short s16; typedef signed int s32;
 #define W16(a) (*(volatile u16*)(a))
+extern u8 FB[];                                              /* start of the fast RAM block minus $200000: every use is corrected by the loader */
+#define F(a) ((u32)(FB+(a)))
 #define CUST(r) (*(volatile u16*)(0xdff000+(r)))
 #define CUSTL(r) (*(volatile u32*)(0xdff000+(r)))
 
 /* arcade memory as laid out by build.py */
-#define VRAM   ((u16*)0x400000)
-#define TCTL   ((u16*)0x420000)
-#define PALRAM ((u8*)0x440000)
-#define DPRAM(n) (*(volatile u8*)(0x460001+(n)*2))
-#define SPRAM  ((u16*)0x4b0000)
-#define GFXCTL W16(0x4c0000)
-#define ROZRAM ((u16*)0x4d0000)
-#define ROZCTL ((s16*)0x4f0000)
+#define VRAM   ((u16*)F(0x400000))
+#define TCTL   ((u16*)F(0x420000))
+#define PALRAM ((u8*)F(0x440000))
+#define DPRAM(n) (*(volatile u8*)(F(0x460001)+(n)*2))
+#define SPRAM  ((u16*)F(0x4b0000))
+#define GFXCTL W16(F(0x4c0000))
+#define ROZRAM ((u16*)F(0x4d0000))
+#define ROZCTL ((s16*)F(0x4f0000))
 /* graphics */
-#define CHR   ((u8*)0x500000)
-#define OBJ   ((u8*)0x600000)
-#define ROZ   ((u8*)0x800000)
-#define SHA   ((u8*)0x880000)
-#define CLS   ((u8*)0x900000)
+#define CHR   ((u8*)F(0x500000))
+#define OBJ   ((u8*)F(0x600000))
+#define ROZ   ((u8*)F(0x800000))
+#define SHA   ((u8*)F(0x880000))
+#define CLS   ((u8*)F(0x900000))
 /* work buffers (overlap the boot-time copy of low.bin) */
-#define TCACHE ((u8*)0x920000)          /* 8192 recoloured tiles */
-#define TTAG   ((u32*)0x9a0000)
-static u8 *chunky=(u8*)0x9a8000,*chprev=(u8*)0x9bc000;   /* this frame and the previous one */
+#define TCACHE ((u8*)F(0x920000))          /* 8192 recoloured tiles */
+#define TTAG   ((u32*)F(0x9a0000))
+static u8 *chunky=(u8*)F(0x9a8000),*chprev=(u8*)F(0x9bc000);   /* this frame and the previous one */
 #define STRIDE 304
 #define PIX(x,y) (chunky+((y)+8)*STRIDE+(x)+8)
 /* chip RAM */
@@ -36,7 +38,7 @@ extern void c2p_run(u8 *src,u8 *dst,u32 blocks);         /* 32x8 pixel blocks */
 extern u32 block_same(u8 *a,u8 *b);
 
 /* ---------- colours: arcade pen (bank<<8|pen) -> hardware colour, allocated when first drawn ---------- */
-#define remap ((u8(*)[256])0x9f4000)      /* above the CPU renderer's lists */
+#define remap ((u8(*)[256])F(0x9f4000))      /* above the CPU renderer's lists */
 static u16 owner[256];
 static u32 hwrgb[256];
 static u8 shade[256];
@@ -96,7 +98,7 @@ static u8 *tile(u16 code,u16 bank){
 typedef struct { u8 *dst,*src; } OpTile;
 typedef struct { u8 *dst,*src,*mask; } PaTile;
 static OpTile *oplist[6]; static PaTile *palist[6];
-#define LISTMEM 0x9d0000
+#define LISTMEM F(0x9d0000)
 extern void draw_opaque(OpTile *l),draw_partial(PaTile *l);
 static u8 cover[29][48];                /* one bit per pixel column and 8-line band; bit 8 = screen x 0 */
 static s16 cover_fy;
@@ -130,7 +132,7 @@ next: d+=8; cv++;
 
 /* ---------- rotation/zoom plane ---------- */
 static u8 roz_used; static s16 rx0,rx1,ry0,ry1;
-#define roz_blank ((u8*)0x9f6000)
+#define roz_blank ((u8*)F(0x9f6000))
 static u8 roz_blank_done,roz_rescan;
 static void blank_table(void){ u16 t; roz_blank_done=1; for(t=0;t<8192;t++){ u32 *q=(u32*)(ROZ+(u32)t*64); u16 i; for(i=0;i<16&&q[i]==0xffffffff;i++); roz_blank[t]=i==16; } }
 static void scan_roz(void){
@@ -277,18 +279,18 @@ void vblank_int(void){
   sound_tick();
 }
 void audio_int(void){ CUST(0x9c)=0x780; }
-void slave_main(void){ call_sub(0x240486,0x26fff0); }
-void engine_boot(void){ call_sub(0x240406,0x26fff0); DPRAM(0x3a)=0xa6; }
+void slave_main(void){ call_sub(F(0x240486),F(0x26fff0)); }
+void engine_boot(void){ call_sub(F(0x240406),F(0x26fff0)); DPRAM(0x3a)=0xa6; }
 static void game_tick(u32 msp){
   read_input();
   call_isr(0x4276,msp); GFXCTL=W16(0x10014e);
-  call_isr(0x2404ae,0x26fff0);
+  call_isr(F(0x2404ae),F(0x26fff0));
 }
 extern u32 mastersp;
 void __attribute__((noinline)) idle_tick(void){ while((s32)(ticks-done)<0); }
 void __attribute__((noinline)) idle_flip(void){ while(flip_pending); }
 void engine_frame(void){
-  if(W16(0x260002)) slave_main();
+  if(W16(F(0x260002))) slave_main();
 #ifdef STAGE                                                           /* test builds: start at stage STAGE (0-7), checkpoint CHECKP */
   { static u8 set; if(W16(0x1001b2)==0x18&&W16(0x1001be)<=2&&!set&&W16(0x100000)){ *(volatile u16*)0x1001c0=STAGE; *(volatile u16*)0x1001ca=CHECKP*4; } }
 #endif
@@ -314,7 +316,7 @@ void engine_frame(void){
 void engine_init(void){
   sound_init();
   u32 *p=(u32*)SCR(0),n=2*0x12000/4; while(n--)*p++=0;
-  { u8 *q=(u8*)chg; u16 k=sizeof chg; while(k--)*q++=1; p=(u32*)0x9a8000; n=0x28000/4; while(n--)*p++=0; }
+  { u8 *q=(u8*)chg; u16 k=sizeof chg; while(k--)*q++=1; p=(u32*)F(0x9a8000); n=0x28000/4; while(n--)*p++=0; }
   flush_colors(); make_copper(); set_screen(0); ncol=1; roz_dirty=1;
   CUST(0x106)=0x0c00; CUST(0x180)=0; CUST(0x106)=0x0e00; CUST(0x180)=0; CUST(0x106)=0x0c00;
   CUST(0x1dc)=0;                                           /* NTSC timing: 60 Hz like the arcade */
