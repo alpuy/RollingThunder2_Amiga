@@ -1,0 +1,182 @@
+| Rolling Thunder 2 A1200 engine: entry point, interrupts, bridges into the original 68000 code
+	.cpu 68020
+	.equ CUSTOM,0xdff000
+	.equ MSTACK,0x10fe00
+	.equ SROM,0x240000
+	.equ SSTACK,0x26fff0
+	.equ LOWTMP,0x920000
+	.section .start,"ax"
+	.globl _start
+_start:	move.w	#0x2700,%sr
+	lea	0x9ff000,%sp			| boot stack: BSS (and estack) get cleared below
+	lea	CUSTOM,%a5
+	move.w	#0x7fff,0x9a(%a5)
+	move.w	#0x7fff,0x9c(%a5)
+	move.w	#0x7fff,0x96(%a5)
+	move.b	#0x7f,0xbfed01
+	move.b	#0x7f,0xbfdd00
+	moveq	#0,%d0
+	movec	%d0,%cacr
+	| place the game's own data at the addresses the arcade code expects
+	lea	LOWTMP,%a0
+	lea	0x200000,%a1
+	move.l	#0x40000,%d0
+	bsr	copy
+	lea	0x300000,%a1
+	move.l	#0x40000,%d0
+	bsr	copy
+	lea	SROM,%a1
+	move.l	#0x20000,%d0
+	bsr	copy
+	suba.l	%a1,%a1
+	move.l	#0x24100,%d0
+	bsr	copy
+	lea	0x100000,%a0
+	move.l	#0x10000,%d0
+	bsr	clear
+	lea	0x260000,%a0
+	move.l	#0x10000,%d0
+	bsr	clear
+	lea	0x400000,%a0
+	move.l	#0xf2000,%d0
+	bsr	clear
+	lea	__bss,%a0
+	move.l	#__ebss,%d0
+	sub.l	%a0,%d0
+	bsr	clear
+	lea	settings,%a0
+	lea	0x10ff80,%a1
+	moveq	#0x60,%d0
+	bsr	copy
+	| vectors
+	lea	vectors,%a0
+	move.w	#255,%d0
+	move.l	#crash,%d1
+1:	move.l	%d1,(%a0)+
+	dbra	%d0,1b
+	lea	vectors,%a0
+	move.l	#int2,0x68(%a0)
+	move.l	#int3,0x6c(%a0)
+	move.l	#int4,0x70(%a0)
+	move.l	#int6,0x78(%a0)
+	movec	%a0,%vbr
+	bsr	cache_on
+	lea	estack,%sp
+	jsr	engine_init
+	move.w	#0x2000,%sr
+	lea	MSTACK,%sp
+	jmp	0x4120
+
+copy:	lsr.l	#2,%d0
+1:	move.l	(%a0)+,(%a1)+
+	subq.l	#1,%d0
+	bne.s	1b
+	rts
+clear:	lsr.l	#2,%d0
+	moveq	#0,%d1
+1:	move.l	%d1,(%a0)+
+	subq.l	#1,%d0
+	bne.s	1b
+	rts
+cache_on:
+	move.l	#0x3111,%d0		| 68030: caches + bursts; 68020 ignores the extra bits
+	movec	%d0,%cacr
+	movec	%cacr,%d0
+	btst	#8,%d0
+	bne.s	1f
+	move.l	#0x80008000,%d0		| 68040/060 style; harmless high bits elsewhere
+	movec	%d0,%cacr
+1:	rts
+
+| ---- hooks patched into the game ----
+	.text
+	.globl	hook_boot,hook_frame,hook_slave,hook_roz
+| run C on the engine stack, keeping every game register
+	.macro	CCALL f
+	movem.l	%d0-%d7/%a0-%a6,-(%sp)
+	move.l	%sp,mastersp
+	lea	estack,%sp
+	jsr	\f
+	move.l	mastersp,%sp
+	movem.l	(%sp)+,%d0-%d7/%a0-%a6
+	.endm
+hook_boot:
+	CCALL	engine_boot
+	tst.w	0x409002
+	rts
+hook_slave:
+	CCALL	slave_main
+	tst.w	0x409002
+	rts
+hook_roz:
+	st	roz_dirty
+	lea	0x4d0000,%a1
+	rts
+hook_frame:
+	CCALL	engine_frame
+	jmp	0x4260
+
+| void call_isr(void *handler, void *stack): enter an original interrupt handler, return through its rte
+	.globl	call_isr,call_sub
+call_isr:
+	move.l	4(%sp),%a0
+	move.l	8(%sp),%a1
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	move.l	%sp,callsp
+	move.l	%a1,%sp
+	clr.w	-(%sp)
+	pea	1f
+	move.w	%sr,-(%sp)
+	jmp	(%a0)
+1:	move.l	callsp,%sp
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+call_sub:
+	move.l	4(%sp),%a0
+	move.l	8(%sp),%a1
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	move.l	%sp,callsp
+	move.l	%a1,%sp
+	jsr	(%a0)
+	move.l	callsp,%sp
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+
+| ---- Amiga interrupts ----
+int3:	movem.l	%d0-%d1/%a0-%a1,-(%sp)
+	jsr	vblank_int
+	movem.l	(%sp)+,%d0-%d1/%a0-%a1
+	rte
+int2:	movem.l	%d0-%d1/%a0-%a1,-(%sp)
+	jsr	ports_int
+	movem.l	(%sp)+,%d0-%d1/%a0-%a1
+	rte
+int4:	movem.l	%d0-%d1/%a0-%a1,-(%sp)
+	jsr	audio_int
+	movem.l	(%sp)+,%d0-%d1/%a0-%a1
+	rte
+int6:	move.w	#0x2000,0xdff09c
+	tst.b	0xbfdd00
+	rte
+	.globl	crash
+crash:	move.w	#0x2700,%sr
+	movem.l	%d0-%d7/%a0-%a7,crashregs
+	move.l	2(%sp),crashpc
+1:	move.w	#0x0c00,0xdff106
+	move.w	#0xf00,0xdff180
+	move.w	#0x00f,0xdff180
+	bra.s	1b
+settings:
+	.incbin	"settings.bin"
+	.bss
+	.globl	crashregs,crashpc,roz_dirty,mastersp
+	.align	2
+mastersp:.long	0
+callsp:	.long	0
+crashregs:.space 64
+crashpc:.long	0
+roz_dirty:.byte 0
+	.align	4
+vectors:.space	1024
+	.space	4096
+estack:

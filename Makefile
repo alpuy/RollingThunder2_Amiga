@@ -1,0 +1,17 @@
+# make ROMDIR=/path/to/rthun2 -> build/{engine,low,assets}.bin
+ROMDIR ?= /home/user/rt2/rom
+X = m68k-linux-gnu-
+CF = -m68020 -msoft-float -O2 -fomit-frame-pointer -ffreestanding -fno-pic -fno-builtin -fno-strict-aliasing -fno-tree-loop-distribute-patterns -w
+all: build/low.bin
+build/engine.elf: src/start.S src/engine.c src/c2p.S src/link.ld src/settings.bin
+	mkdir -p build
+	$(X)gcc $(CF) -c src/engine.c -o build/engine.o
+	$(X)gcc -m68020 -Isrc -Wa,-Isrc -c src/start.S -o build/start.o
+	$(X)gcc -m68020 -c src/c2p.S -o build/c2p.o
+	$(X)ld -T src/link.ld build/start.o build/engine.o build/c2p.o -o $@
+	$(X)objcopy -O binary -j .text $@ build/engine.bin
+	$(X)nm $@ > build/engine.sym
+build/low.bin: build/engine.elf tools/build.py
+	python3 -I tools/build.py $(ROMDIR) build
+clean:
+	rm -rf build
