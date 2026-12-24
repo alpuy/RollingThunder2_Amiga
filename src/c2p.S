@@ -190,7 +190,7 @@ draw_partial:
 	and.l	4(%a2),%d2
 	or.l	4(%a0),%d2
 	move.l	%d2,4(%a2)
-	bra.s	8f
+	bra	8f
 5:	move.l	4(%a0),4(%a2)
 8:	addq.l	#8,%a0
 	lea	304(%a2),%a2
@@ -485,3 +485,132 @@ pick:	movem.l	%d2-%d7/%a2-%a4,-(%sp)
 	.align	2
 pickerr:.long	0
 	.text
+
+| void split8(u32 *src, u32 *d, u32 *e, u32 rows): 8 longs a row -> 4 to each of two hardware sprites
+	.globl	split8
+	.type	split8,@function
+split8:	movem.l	%d2-%d7/%a2-%a3,-(%sp)
+	movem.l	36(%sp),%a0-%a2
+	move.l	48(%sp),%d0
+	subq.w	#1,%d0
+1:	movem.l	(%a0)+,%d1-%d7/%a3
+	move.l	%d1,(%a1)+
+	move.l	%d2,(%a1)+
+	move.l	%d3,(%a1)+
+	move.l	%d4,(%a1)+
+	move.l	%d5,(%a2)+
+	move.l	%d6,(%a2)+
+	move.l	%d7,(%a2)+
+	move.l	%a3,(%a2)+
+	dbra	%d0,1b
+	movem.l	(%sp)+,%d2-%d7/%a2-%a3
+	rts
+
+| u32 hw_strip(u8 *pixels, u32 *pen_table, u8 *out, u32 or, s32 step, u32 rows, u32 flip): a column 8 pixels wide of an object
+| -> mask and four planes, 20 bytes a row. Pens 255 (and 254 with or=0x01010101) are clear and have 0 in the table.
+| Returns the rows left when a pen has no colour yet, or 0
+	.globl	hw_strip
+	.type	hw_strip,@function
+	.macro	PXB src
+	add.l	%d1,%d1
+	move.b	\src,%d0
+	or.l	(%a1,%d0.l*4),%d1
+	.endm
+	.macro	ISCLR src,d,t				| bit 7 of the bytes that are clear pens
+	move.l	\src,\d
+	or.l	%d3,\d
+	move.l	\d,\t
+	and.l	#0x7f7f7f7f,\t
+	add.l	#0x01010101,\t
+	and.l	\t,\d
+	and.l	#0x80808080,\d
+	.endm
+	.macro	STRIP flip
+1:	move.l	(%a2),%d4
+	and.l	4(%a2),%d4
+	addq.l	#1,%d4
+	beq	7f
+	moveq	#0,%d1
+	.if	\flip
+	lea	8(%a2),%a0
+	.rept	8
+	PXB	-(%a0)
+	.endr
+	.else
+	move.l	%a2,%a0
+	.rept	8
+	PXB	(%a0)+
+	.endr
+	.endif
+	move.l	%d1,%d4
+	swap	%d4
+	or.l	%d1,%d4
+	move.w	%d4,%d5
+	lsr.w	#8,%d5
+	or.b	%d5,%d4
+	cmp.b	#0xff,%d4
+	beq.s	2f
+	.if	\flip
+	ISCLR	4(%a2),%d5,%d6
+	ISCLR	(%a2),%d2,%d6
+	lsr.l	#4,%d2
+	or.l	%d2,%d5
+	move.b	%d5,%d2
+	moveq	#9,%d6
+	.else
+	ISCLR	(%a2),%d5,%d6
+	ISCLR	4(%a2),%d2,%d6
+	lsr.l	#4,%d2
+	or.l	%d2,%d5
+	lsr.l	#3,%d5
+	move.b	%d5,%d2
+	moveq	#7,%d6
+	.endif
+	lsr.l	%d6,%d5
+	or.b	%d5,%d2
+	lsr.l	%d6,%d5
+	or.b	%d5,%d2
+	lsr.l	%d6,%d5
+	or.b	%d5,%d2
+	or.b	%d4,%d2
+	not.b	%d2
+	bne	9f
+2:	move.b	%d4,(%a3)
+	move.b	%d1,16(%a3)
+	rol.l	#8,%d1
+	move.b	%d1,4(%a3)
+	rol.l	#8,%d1
+	move.b	%d1,8(%a3)
+	rol.l	#8,%d1
+	move.b	%d1,12(%a3)
+3:	add.l	%a4,%a2
+	lea	20(%a3),%a3
+	dbra	%d7,1b
+	bra	8f
+7:	clr.b	(%a3)
+	clr.b	4(%a3)
+	clr.b	8(%a3)
+	clr.b	12(%a3)
+	clr.b	16(%a3)
+	bra	3b
+	.endm
+hw_strip:
+	movem.l	%d2-%d7/%a2-%a4,-(%sp)
+	move.l	40(%sp),%a2
+	move.l	44(%sp),%a1
+	move.l	48(%sp),%a3
+	move.l	52(%sp),%d3
+	move.l	56(%sp),%a4
+	move.l	60(%sp),%d7
+	moveq	#0,%d0
+	subq.w	#1,%d7
+	tst.l	64(%sp)
+	bne	5f
+	STRIP	0
+5:	STRIP	1
+8:	moveq	#-1,%d7
+9:	moveq	#0,%d0
+	move.w	%d7,%d0
+	addq.w	#1,%d0
+	movem.l	(%sp)+,%d2-%d7/%a2-%a4
+	rts

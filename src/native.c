@@ -354,50 +354,69 @@ static __attribute__((noinline)) void pack(void){
     { s16 ch=3; for(;ch>=0;ch--) if(nblk<16&&room(0,ch,y0,y1))break; if(ch<0){ o->hw=0; continue; }
       { Block *k=blk+nblk++; k->x0=x0;k->x1=x1;k->y0=y0;k->y1=y1;k->ch=ch;k->n=1;k->o[0]=i; } } }
 }
-static u32 hwtag[256]; static u16 hwtver[256];
+/* converted objects, two ways: slots 256.. (sets below HWB) and all the notes lie in the CPU renderer's lists, unused in this mode */
+#define HWB 184
+#define HWSLOT(n) ((u32*)((n)<256?HWCACHE+(u32)(n)*640:F(0x9d6400)+(u32)((n)-256)*640))
+#define hwtag  ((u32*)F(0x9f3000))
+#define hwtver ((u16*)F(0x9f3700))
+#define hwlast ((u8*)F(0x9f3c00))                                         /* way used last */
+extern u32 hw_strip(u8 *s,u32 *t,u8 *q,u32 orv,s32 step,u32 rows,u32 flip);
 static __attribute__((noinline)) u32 *hw_image(Obj *o){                                         /* rows of mask,p0,p1,p2,p3 */
-  u32 tag=(u32)o->b<<8|(o->a?0x10:0)|o->bank; u16 h=(o->b>>2^o->b<<5&0xe0^o->b>>13^o->bank<<4)&255; u32 *im=(u32*)(HWCACHE+(u32)h*640),*d=im; u16 y,z=o->a?32:16; u8 *g;
-  if(hwtag[h]==tag&&hwtver[h]==hwver)return im;
-  hwtag[h]=tag; hwtver[h]=hwver; g=objsrc(o);
-  { u32 *t=HWT+(o->bank<<8); s16 fl=o->b&0x4000; u16 i,x,w=z>>3; u8 b15=o->bank==15;
-  for(y=0;y<z;y++,d+=5){ u8 *s=g+(o->b&0x8000?z-1-y:y)*32,*q=(u8*)d; if(fl)s+=z-8; if(w==2)d[0]=d[1]=d[2]=d[3]=d[4]=0;
-    for(i=0;i<w;i++,q++){ u32 a,v; u8 k;
-      if(*(u32*)s==0xffffffff&&*(u32*)(s+4)==0xffffffff){ a=0; k=0; }
-      else {
-#define P(n) t[s[n]]
-        if(fl){ a=P(7);a=a+a|P(6);a=a+a|P(5);a=a+a|P(4);a=a+a|P(3);a=a+a|P(2);a=a+a|P(1);a=a+a|P(0); }
-        else { a=P(0);a=a+a|P(1);a=a+a|P(2);a=a+a|P(3);a=a+a|P(4);a=a+a|P(5);a=a+a|P(6);a=a+a|P(7); }
-#undef P
-        v=a|a>>16; k=v|v>>8;                                            /* colour 0 is never given: what is 0 is clear, or new */
-        if(k!=0xff||b15) for(a=0,k=0,x=0;x<8;x++){ u8 c=s[fl?7-x:x]; a+=a; k+=k; if(c!=255&&!(c==254&&b15)){ v=t[c]; if(!v)v=spread[map_pen(QHW,o->bank<<8|c)]; a|=v; k|=1; } } }
-      q[0]=k; q[4]=a>>24; q[8]=a>>16; q[12]=a>>8; q[16]=a; s+=fl?-8:8; } } }
+  u32 tag=(u32)o->b<<8|(o->a?0x10:0)|o->bank; u16 h=(o->b>>2^o->b<<5&0xe0^o->b>>13^o->bank<<4)&255,n=h; u32 *im; u16 z=o->a?32:16; u8 *g;
+  if(hwtag[h]==tag&&hwtver[h]==hwver){ hwlast[h]=0; return HWSLOT(h); }
+  if(h<HWB){ if(hwtag[h+256]==tag&&hwtver[h+256]==hwver){ hwlast[h]=1; return HWSLOT(h+256); }
+    if(hwtver[h]==hwver&&(hwtver[h+256]!=hwver||!hwlast[h]))n=h+256; hwlast[h]=n!=h; }
+  hwtag[n]=tag; hwtver[n]=hwver; g=objsrc(o); im=HWSLOT(n);
+  { u32 *t=HWT+(o->bank<<8); u16 fl=o->b&0x4000,i,x,w=z>>3; u8 b15=o->bank==15; s16 step=32; t[255]=0; if(b15)t[254]=0;
+    if(o->b&0x8000){ g+=(z-1)*32; step=-32; }
+    if(w==2)fill8(im,0,10);
+    for(i=0;i<w;i++){ u8 *s=g+(fl?z-8-i*8:i*8),*q=(u8*)im+i; u16 rows=z;
+      while((x=hw_strip(s,t,q,b15?0x01010101:0,step,rows,fl))){ s+=(s16)(rows-x)*step; q+=(rows-x)*20; rows=x;      /* pens without a colour */
+        for(x=0;x<8;x++){ u8 c=s[x]; if(c!=255&&!(c==254&&b15)&&!t[c])map_pen(QHW,o->bank<<8|c); } } } }
   return im;
 }
 static u8 frontuse[4];                                                /* layers of the front playfield above priority p */
-static __attribute__((noinline)) u32 *behind(Obj *o,u32 *im){                                   /* cut an object by the tiles in front of it */
-  static u32 t[160]; u16 i,k; u8 copied=0; s16 sx=psx[0]+o->x,fy=fine[0],lr=fy?28:27; u16 my=map_row(0); s16 r,c;
+static __attribute__((noinline)) u8 behind(Obj *o,u32 *cut){                                   /* what the tiles in front of an object hide: a long per row */
+  u16 i,k,my=map_row(0); u8 any=0,*cls=CLS; s16 sx=psx[0]+o->x,fy=fine[0],lr=fy?28:27,r,c,r0=(o->y+fy)>>3,r1=(o->y+fy+o->H-1)>>3,c0=sx>>3,c1=(sx+o->W-1)>>3;
+  if(r0<0)r0=0; if(r1>lr)r1=lr;
   for(i=0;i<npfl[0];i++){ u16 l=pfl[0][i]; if((TCTL[16+l]&7)<=o->pri)continue;
-    for(r=(o->y+fy)>>3;r<=(o->y+fy+o->H-1)>>3;r++){ if(r<0||r>lr)continue; for(c=sx>>3;c<=(sx+o->W-1)>>3;c++){
-      u16 code=VRAM[((u32)l<<12)+((my+r)&63)*64+(c&63)]; u8 *m; s16 rx,yy; if(!CLS[code])continue;
-      if(!copied){ for(k=0;k<160;k++)t[k]=im[k]; copied=1; im=t; }
-      m=SHA+(u32)code*8; rx=c*8-sx; yy=r*8-fy-o->y;
-      for(k=0;k<8;k++,yy++) if(yy>=0&&yy<o->H){ u32 w=(u32)m[k]<<24,*q=t+yy*5; w=rx>=0?w>>rx:w<<-rx; w=~w; q[0]&=w;q[1]&=w;q[2]&=w;q[3]&=w;q[4]&=w; } } } }
-  return im;
+    for(r=r0;r<=r1;r++){ u16 *row=VRAM+((u32)l<<12)+((my+r)&63)*64; for(c=c0;c<=c1;c++){
+      u16 code=row[c&63]; u8 *m,z=cls[code]; s16 rx,a,e; u32 *q; if(!z)continue;
+      if(!any){ any=1; for(k=0;k<32;k++)cut[k]=0; }
+      rx=c*8-sx; a=r*8-fy-o->y; e=a+8; m=SHA+(u32)code*8; if(a<0){ m-=a; a=0; } if(e>o->H)e=o->H; q=cut+a; e-=a;
+      if(z==1){ u32 w=rx>=0?0xff000000UL>>rx:0xff000000UL<<-rx; for(;e>0;e--)*q++|=w; }
+      else if(rx>=0) for(;e>0;e--){ u32 w=(u32)*m++<<24; *q++|=w>>rx; }
+      else { rx=-rx; for(;e>0;e--){ u32 w=(u32)*m++<<24; *q++|=w<<rx; } } } } }
+  return any;
+}
+static u32 *cut_image(u32 *im,u32 *cut,u16 rows){
+  static u32 t[160]; u32 *q=t; for(;rows;rows--){ u32 w=~*cut++; *q++=*im++&w; *q++=*im++&w; *q++=*im++&w; *q++=*im++&w; *q++=*im++&w; } return t;
 }
 static u32 *sprend[2][8];
 extern void compose(u32 *dst,u32 *im,u32 rows,u32 dx);                /* 64-pixel rows of 4 planes */
+extern void split8(u32 *s,u32 *d,u32 *e,u32 rows);
+#define SIG(b,c,n) ((u32*)F(0x9d0000)+(((b)*4+(c))*16+(n))*46)            /* what each block of a sprite list holds: 46 longs */
+#define CUTS ((u32*)F(0x9d5c00))                                         /* 16 objects of 32 rows */
 static __attribute__((noinline)) void hw_sprites(u8 b){
   u32 *cb=(u32*)F(0x9a0000); u16 i,j,c; u8 order[16];
   for(i=0;i<nblk;i++){ for(j=i;j&&blk[order[j-1]].y0>blk[i].y0;j--)order[j]=order[j-1]; order[j]=i; }
-  for(c=0;c<4;c++){ u32 *e=(u32*)SPRP(b,c*2),*d=(u32*)SPRP(b,c*2+1);
-    for(i=0;i<nblk;i++){ Block *k=blk+order[i]; u16 h=k->y1-k->y0,n; u32 *p=cb; u32 pos,ctl; if(k->ch!=c)continue;
-      for(n=h*2;n;n--){*p++=0;*p++=0;*p++=0;*p++=0;}
-      for(j=0;j<k->n;j++){ Obj *o=obj+k->o[j]; u32 *im=hw_image(o); s16 y=o->y,rows=o->H; if(o->pri<7)im=behind(o,im);
-        if(y<0){ im-=y*5; rows+=y; y=0; } if(y+rows>224)rows=224-y; { u16 dx=o->x-k->x0; compose(cb+(y-k->y0)*8+(dx>>5),im,rows,dx&31); } }
+  for(c=0;c<4;c++){ u32 *e0=(u32*)SPRP(b,c*2),*e=e0,*d=(u32*)SPRP(b,c*2+1); u16 seq=0;
+    for(i=0;i<nblk;i++){ Block *k=blk+order[i]; u16 h=k->y1-k->y0,ncut=0; u32 pos,ctl,*sg; u8 cutn[24],same; if(k->ch!=c)continue;
+      sg=SIG(b,c,seq); seq++; same=k->n<=22;
+      if(same){ u32 *q=sg,v=(u32)h<<16|(u16)((u8*)e-(u8*)e0); if(q[0]!=v){ q[0]=v; same=0; } v=(u32)hwver<<16|k->n; if(q[1]!=v){ q[1]=v; same=0; } q+=2;
+        for(j=0;j<k->n;j++,q+=2){ Obj *o=obj+k->o[j]; v=(u32)o->b<<16|o->bank<<8|(o->a?1:0); if(q[0]!=v){ q[0]=v; same=0; } v=(u32)(u16)(o->x-k->x0)<<16|(u16)(o->y-k->y0); if(q[1]!=v){ q[1]=v; same=0; } } }
+      else sg[1]=0xffffffff;
+      for(j=0;j<k->n;j++){ Obj *o=obj+k->o[j]; cutn[j]=255; if(o->pri<7&&behind(o,CUTS+(ncut<16?ncut:15)*32)){ cutn[j]=ncut<15?ncut:15; ncut++; } }
+      if(ncut){ same=0; sg[1]=0xffffffff; }
       { u16 v=YTOP+k->y0,vs=YTOP+k->y1,x=0xa0+k->x0; pos=(u32)(v<<8|x>>1&255)<<16; ctl=(u32)((vs&255)<<8|0x80|(vs>>8)<<1|(x&1))<<16; }
       e[0]=d[0]=pos; e[1]=d[1]=0; e[2]=d[2]=ctl; e[3]=d[3]=0; e+=4; d+=4;
-      for(p=cb,n=h;n;n--){ *e++=*p++;*e++=*p++;*e++=*p++;*e++=*p++; *d++=*p++;*d++=*p++;*d++=*p++;*d++=*p++; } }
-    e[0]=e[1]=e[2]=e[3]=0; d[0]=d[1]=d[2]=d[3]=0; }
+      if(!same&&h){ u16 v=hwver; fill8(cb,0,h);
+        for(j=0;j<k->n;j++){ Obj *o=obj+k->o[j]; u32 *im=hw_image(o); s16 y=o->y,rows=o->H;
+          if(cutn[j]!=255){ u32 *q=CUTS+(u32)cutn[j]*32; if(ncut>15&&cutn[j]==15)behind(o,q); im=cut_image(im,q,rows); }
+          if(y<0){ im-=y*5; rows+=y; y=0; } if(y+rows>224)rows=224-y; { u16 dx=o->x-k->x0; compose(cb+(y-k->y0)*8+(dx>>5),im,rows,dx&31); } }
+        split8(cb,e,d,h); if(v!=hwver)sg[1]=0xffffffff; }
+      e+=h*4; d+=h*4; }
+    e[0]=e[1]=e[2]=e[3]=0; d[0]=d[1]=d[2]=d[3]=0; for(;seq<16;seq++)SIG(b,c,seq)[1]=0xffffffff; }      /* what lay further on may be overwritten */
 }
 
 /* blitter objects: planar images cached in chip RAM */
@@ -658,7 +677,7 @@ static void native_enter(void){
   p=(u32*)F(0x920000); n=0x84000/4; while(n--)*p++=0;
   backp=BACKP; shift[0]=shift[1]=shift[2]=0; moved0=0; full[0]=full[1]=full[2]=0;
   for(i=0;i<=QHW;i++){ SL[i]=i; bandver[i<BANDS?i:0]=++bvgen; Q[i].n=0; Q[i].flag=0; Q[i].cool=8; Q[i].runs=0; Q[i].tol=3000; }
-  for(i=0;i<256;i++)hwtag[i]=0xffffffff; for(i=0;i<NSM+NLG;i++){ bobs[i].k1=0xffffffff; bobs[i].used=nframe-1000; }
+  for(i=0;i<256+HWB;i++){ hwtag[i]=0xffffffff; hwtver[i]=hwver; } for(i=0;i<256;i++)hwlast[i]=0; { u32 *q=SIG(0,0,0); for(i=0;i<128*46;i++)*q++=0xffffffff; } for(i=0;i<NSM+NLG;i++){ bobs[i].k1=0xffffffff; bobs[i].used=nframe-1000; }
   { s16 k; for(k=-255;k<256;k++)sqr[k]=(s32)k*k; } p=TTG; n=4096; while(n--)*p++=0xffffffff;
   p=(u32*)lastrgb; n=sizeof lastrgb/4; while(n--)*p++=0xffffffff;
   p=(u32*)HUDP; n=28*2432/4; while(n--)*p++=0;
