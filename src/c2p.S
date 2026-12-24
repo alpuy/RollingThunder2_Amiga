@@ -378,7 +378,9 @@ scan_rows:
 	add.w	%d3,%d3			| byte offset of c
 	subq.w	#1,%d7
 2:	lea	(%a2,%d6.w),%a0
-	lea	(%a3,%d6.w),%a1
+	move.w	%d6,%d2
+	and.w	#0x0fff,%d2		| the shadow has 32 rows
+	lea	(%a3,%d2.w),%a1
 	add.w	%d3,%a0
 	add.w	%d3,%a1
 	move.w	%d5,%d0
@@ -388,7 +390,7 @@ scan_rows:
 	move.w	%d4,%d0
 	bmi.s	6f
 	lea	(%a2,%d6.w),%a0
-	lea	(%a3,%d6.w),%a1
+	lea	(%a3,%d2.w),%a1
 4:	cmpm.l	(%a0)+,(%a1)+
 	dbne	%d0,4b
 	beq.s	6f
