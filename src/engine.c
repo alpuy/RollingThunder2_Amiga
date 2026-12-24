@@ -261,8 +261,18 @@ static u8 joy(u16 reg,u8 fire,u16 potbit){
   u16 j=CUST(reg); u8 r=0; if(j&2)r|=1; if(j&0x200)r|=2; if((j^j>>1)&1)r|=4; if((j^j>>1)&0x100)r|=8;
   if(!(*(volatile u8*)0xbfe001&fire))r|=0x10; if(!(CUST(0x16)&potbit))r|=0x20; return r;
 }
+/* One-button joysticks: fire with up is jump; with a diagonal, a plain jump up there and a leap to the floor below down
+   there. A second button, once pressed, ends this for its port. 1 right, 2 left, 4 down, 8 up, 0x10 fire, 0x20 jump */
+static u8 one_button(u8 r,u8 n){
+  static u8 two[2],mode[2]; u8 *m=mode+n; if(r&0x20)two[n]=1;
+  if(two[n])return r;
+  if(!(r&0x10)){ *m=0; return r; }
+  if(!*m)*m=r&8?2:(r&4)&&(r&3)?3:1;                       /* decided when fire goes down */
+  if(*m==1)return r;
+  r=(r&~0x10)|0x20; if(*m==3)return (r&~3)|4; return r&3?r&~8:r;
+}
 static void read_input(void){
-  u8 a=joy(0x0c,0x80,0x4000),b=joy(0x0a,0x40,0x0400),c;
+  u8 a=one_button(joy(0x0c,0x80,0x4000),0),b=one_button(joy(0x0a,0x40,0x0400),1),c;
   if(keys[0x4e])a|=1; if(keys[0x4f])a|=2; if(keys[0x4d])a|=4; if(keys[0x4c])a|=8;   /* cursor keys */
   if(keys[0x63]||keys[0x31])a|=0x10;                                               /* Ctrl or Z: fire */
   if(keys[0x64]||keys[0x32])a|=0x20;                                               /* Alt or X: jump */
