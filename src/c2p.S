@@ -214,12 +214,14 @@ compose:move.l	4(%sp),%a0
 	sub.l	%d1,%d2				| left shift for the low half
 	subq.w	#1,%d0
 1:	move.l	(%a1)+,%d3			| mask
-	beq.s	3f
+	beq	3f
 	move.l	%d3,%d4
 	lsr.l	%d1,%d3
 	lsl.l	%d2,%d4
 	not.l	%d3
 	not.l	%d4
+	cmp.l	#-1,%d4				| nothing in the second half
+	beq	4f
 	.rept	4
 	move.l	(%a1)+,%d5
 	move.l	%d5,%d6
@@ -237,6 +239,16 @@ compose:move.l	4(%sp),%a0
 2:	dbra	%d0,1b
 	movem.l	(%sp)+,%d2-%d7
 	rts
+4:	.rept	4
+	move.l	(%a1)+,%d5
+	lsr.l	%d1,%d5
+	move.l	(%a0),%d7
+	and.l	%d3,%d7
+	or.l	%d5,%d7
+	move.l	%d7,(%a0)
+	addq.l	#8,%a0
+	.endr
+	bra.s	2b
 3:	lea	16(%a1),%a1
 	lea	32(%a0),%a0
 	bra.s	2b
@@ -353,6 +365,30 @@ tile_conv:
 	bne.s	1b
 2:	move.l	%d3,%d0
 	movem.l	(%sp)+,%d2-%d5/%a2-%a3
+	rts
+
+| void mark_row(u32 *map, u32 *shadow, u8 *mark, u32 x): 19 longs from x on (rows of 32): mark[k*30]=1 where they differ
+	.globl	mark_row
+	.type	mark_row,@function
+mark_row:
+	movem.l	4(%sp),%a0-%a1
+	move.l	16(%sp),%d0
+	moveq	#31,%d1
+	sub.w	%d0,%d1				| longs before the wrap, -1
+	lea	(%a0,%d0.l*4),%a0
+	lea	(%a1,%d0.l*4),%a1
+	move.l	%a2,-(%sp)
+	move.l	16(%sp),%a2
+	moveq	#18,%d0
+1:	cmpm.l	(%a0)+,(%a1)+
+	beq.s	2f
+	move.b	#1,(%a2)
+2:	lea	30(%a2),%a2
+	dbra	%d1,3f
+	lea	-128(%a0),%a0
+	lea	-128(%a1),%a1
+3:	dbra	%d0,1b
+	move.l	(%sp)+,%a2
 	rts
 
 | void scan_rows(u16 *vram, u16 *shadow, u32 my, u32 rows, u32 c, u8 *flags): map rows my.. (of 64 cells), 38 cells from column c: flags[r]=1 where they differ

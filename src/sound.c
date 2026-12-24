@@ -17,20 +17,20 @@ static void put(Voice *v,u16 c,u16 n){                    /* appends n samples t
   while(n){
     u32 k=n,m; u8 *q=r+v->wr;
     m=RLEN-v->wr; if(k>m)k=m;
-    if(v->pos<v->len){ const u8 *s=(const u8*)v->d+v->pos; m=v->len-v->pos; if(k>m)k=m; v->pos+=k; m=k>>2; while(m--){ *(u32*)q=*(u32*)s; q+=4; s+=4; } m=k&3; while(m--)*q++=*s++;
+    if(v->pos<v->len){ const u8 *s=(const u8*)v->d+v->pos; m=v->len-v->pos; if(k>m)k=m; v->pos+=k; m=k>>5; while(m--){ u32 *x=(u32*)q; const u32 *y=(const u32*)s; *x++=*y++; *x++=*y++; *x++=*y++; *x++=*y++; *x++=*y++; *x++=*y++; *x++=*y++; *x++=*y++; q=(u8*)x; s=(const u8*)y; } m=k>>2&7; while(m--){ *(u32*)q=*(u32*)s; q+=4; s+=4; } m=k&3; while(m--)*q++=*s++;
       if(v->pos==v->len&&v->loop!=0xffffffff) v->pos=v->loop; }
     else { if(v->tail<0) v->tail=v->lead-n; m=k>>2; while(m--){ *(u32*)q=0; q+=4; } m=k&3; while(m--)*q++=0; }
     v->wr=(v->wr+k)&(RLEN-1); n-=k;
   }
 }
-static void note(Voice *v,u16 c,u16 s,u16 per,u16 vol,u16 own){
+static __attribute__((noinline,optimize("Os"))) void note(Voice *v,u16 c,u16 s,u16 per,u16 vol,u16 own){
   u32 *e=sdir+4+s*3;
   if(v->on&&!v->start&&v->per>oldper) oldper=v->per;
   v->d=(const s8*)F(e[0]); v->len=e[1]; v->loop=e[2]; v->pos=0; v->lead=0; v->tail=-1; v->rem=0; v->wr=0; v->per=per; v->vol=vol; v->own=own; v->on=1; v->start=1;
   dmaoff|=1<<c;
 }
-static void stop(Player *p,u16 n){ u16 c; for(c=0;c<4;c++) if(vo[c].own==n&&vo[c].on){ quiet(c); vo[c].own=0; vo[c].start=0; dmaoff&=~(1<<c); } if(p->on){ p->on=0; *p->flag=0; } }
-static void play(Player *p,u16 n){
+static __attribute__((noinline,optimize("Os"))) void stop(Player *p,u16 n){ u16 c; for(c=0;c<4;c++) if(vo[c].own==n&&vo[c].on){ quiet(c); vo[c].own=0; vo[c].start=0; dmaoff&=~(1<<c); } if(p->on){ p->on=0; *p->flag=0; } }
+static __attribute__((noinline,optimize("Os"))) void play(Player *p,u16 n){
   const u8 *q; if(!p->on) return; if(p->wait){ p->wait--; return; }
   q=p->p;
   for(;;){ u8 b=*q++; u16 c=b&3; Voice *v;
@@ -46,7 +46,7 @@ static void play(Player *p,u16 n){
   }
   p->p=q;
 }
-static void request(u16 g,u16 s,volatile u16 *f){          /* g: 0 = $200, 1 = $400, 2 = $800 */
+static __attribute__((noinline,optimize("Os"))) void request(u16 g,u16 s,volatile u16 *f){          /* g: 0 = $200, 1 = $400, 2 = $800 */
   u8 code=f[-1]; u32 *t=scmd+g*0x60; u32 a; u16 n; Player *p;
   if(*(volatile u16*)F(0x460ff2)&0x80) t+=3*0x60;
   a=code<0x60?t[code]:0; n=g==1&&s<5||g==0&&s==7?0:(s==4||s==5)?1:2; p=&pl[n];

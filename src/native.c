@@ -108,18 +108,39 @@ static inline void count_tile(u16 p,u8 *g,u8 *m,u16 x,u16 dx,u16 w,u8 solid){   
 static inline void count(u16 p,u16 w){ if(!hist[p]){ if(npl>=1024)return; plist[npl++]=p; } hist[p]+=w; }
 typedef struct { u32 rgb,d,err; u16 w,c; } Pen;
 extern u32 pick(Pen *p,u32 n,u32 rgb,u32 *sq,u32 k),pickerr; extern void fill8(u32 *d,u32 v,u32 n);
-static void choose(u16 q){
+/* The game loads other colours in the same place (after losing a life): what the pens were given may be no good any more. */
+static __attribute__((noinline,optimize("Os"))) void stale(u16 q){
+  Quant *z=Q+q; u16 i,w=z->runs<3?4:12; for(i=1;i<=z->n;i++){ u32 c=target_rgb(z->rep[i]); if(c==z->rgb[i])continue; if(dist(c,z->rgb[i])>3000){ z->flag=1; if(z->cool>w)z->cool=w; } z->rgb[i]=c; }
+}
+static u8 getmap(u16 q,u16 p){ u32 v; if(q==QHW)v=HWT[p]; else if(p&0x1000)v=TB(q>=BANDS,q>=BANDS?q-BANDS:q)[p&0x7ff]; else return BOBT(q)[p];
+  return (v>>24&1)|(v>>15&2)|(v>>6&4)|(v&1)<<3; }
+#ifndef WOK
+#define WOK 6000                                                        /* and how much worse the worst colour may be */
+#endif
+#ifndef MOK
+#define MOK 6
+#endif
+#ifndef GAIN
+#define GAIN 1                                                          /* how much better new colours have to be: 1/4s of their error */
+#endif
+/* must=0: nothing changes (returns 0) if the colours in use are about as good, because new ones mean drawing everything again */
+static __attribute__((noinline,optimize("Os"))) u8 choose(u16 q,u8 must){ static Quant old; u32 eo=0,en=0,mo=0,wo=0;
   static const u8 root[]={1,1,2,2,2,3,3,3,3,3,4,4,4,4,4,4,4,5,5,5,5,5,5,5,5,5,6,6,6,6,6,6,6,6,6,6,6,7,7,7,7,7,7,7,7,7,7,7,7,7};   /* rounded up */
   Pen *pen=(Pen*)F(0x99d000),*z0; Quant *z=Q+q; u16 i,k,n=npl,b=0; u32 worst=2000,best=0;
   if(n>96){ for(i=k=0;i<n;i++){ if(hist[plist[i]]>3)plist[k++]=plist[i]; else hist[plist[i]]=0; } n=k; }    /* rare ones get the nearest colour when drawn */
   for(i=0;i<n;i++){ u16 p=plist[i],h=hist[p],r; hist[p]=0; if(h<50)r=root[h]; else for(r=8;r<40&&r*r<h;r+=h>400&&r<20?4:1); pen[i].rgb=target_rgb(p); pen[i].d=0x7fffffff; pen[i].err=0; pen[i].w=r; pen[i].c=1; if(r>best){best=r;b=i;} }
+  if(!must){ stale(q); u16 *x=(u16*)&old,*y=(u16*)z; for(i=0;i<sizeof(Quant)/2;i++)*x++=*y++;
+    for(i=0;i<n;i++){ u8 m=getmap(q,plist[i]); u32 e; if(m)e=dist(pen[i].rgb,z->rgb[m]); else nearest(z,pen[i].rgb,&e); if(e>wo)wo=e; if(e>60000)e=60000; e*=pen[i].w; eo+=e; if(e>mo)mo=e; } }
   best=60000; z->n=0;
   for(k=1;k<16&&n;k++){ u32 c; if(best<160)break; c=pen[b].rgb; z->rep[k]=plist[b]; z->rgb[k]=c; z->n=k; b=pick(pen,n,c,sqr,k); best=pickerr; }
+  if(!must&&old.n){ u32 wn=WOK; for(i=0;i<n;i++){ u32 e=pen[i].d; if(e+WOK>wn)wn=e+WOK; en+=(e>60000?60000:e)*pen[i].w; }
+    if(eo<=en+(en*GAIN>>2)&&mo*4<=best*MOK+2000&&wo<=wn){ u16 *x=(u16*)z,*y=(u16*)&old; for(i=0;i<sizeof(Quant)/2;i++)*x++=*y++;
+      npl=0; z->flag=0; z->cool=8<<z->runs; if(z->runs<3)z->runs++; if(wo>z->tol)z->tol=wo; return 0; } }
   if(q==QHW){ fill8(HWT,0,512); hwver++; }
   else { fill8(TB(q>=BANDS,q>=BANDS?q-BANDS:q),0,256); if(q<BANDS){ fill8((u32*)BOBT(q),0,128); bandver[q]=++bvgen; } }
   for(i=0,z0=pen;i<n;i++,z0++){ set_map(q,plist[i],z0->c); if(z0->d>worst)worst=z0->d; }
   if(!++qver[q])fill8(TTG,0xffffffff,512);
-  npl=0; z->tol=worst+(worst>>1); z->flag=0; z->cool=8<<z->runs; if(z->runs<3)z->runs++; palchg[q]=1;
+  npl=0; z->tol=worst+(worst>>1); z->flag=0; z->cool=8<<z->runs; if(z->runs<3)z->runs++; palchg[q]=1; return 1;
 }
 
 /* ---------- playfield cells ---------- */
@@ -227,6 +248,9 @@ static void damage_rows(u16 r,u16 n,u16 c,u16 w){                     /* n map r
 /* Only the visible window of each buffer is valid: columns that leave it are forgotten, and when the scroll position wraps
    around (512 pixels) the blitter moves the window to its other place. */
 static s16 at[3];
+#ifdef METER
+__attribute__((optimize("Os")))
+#endif
 static void window(u8 pf,u8 fresh){
   s16 p=(psx[pf]>>3)&~1,o=at[pf],c,e; u16 r,i; if(fresh){ u8 *q=&QST(pf,0,0); u16 z=ROWS*28; while(z--)*q++=0; pst_clear(pf); } at[pf]=p; if(fresh||p==o)return;
   if(p-o>32||o-p>32){ blit_wait(); u32 s=p>o?0:64,d=64-s; u16 k; for(k=0;k<2;k++){ u32 b=k?(pf==1?MIDM:FARM):(pf==2?FARP:pf?BACKP:CLEAN); if(k&&!(pf==1?masks:pf==2&&sky))break; copy_ring(b+s,b+d,24); }
@@ -245,16 +269,17 @@ static void whole_row(u8 pf,u16 r,u16 left,u16 m){                    /* the win
   for(i=0;i<npfl[pf];i++){ u32 *a=(u32*)(lmap[pfl[pf][i]]+m*64),*z=(u32*)(SHADOW+SHROW(pfl[pf][i],m)); u16 k,x=tx>>1;
     for(k=19;k;k--){ z[x]=a[x]; x=(x+1)&31; } for(k=13;k;k--){ z[x]=~a[x]; x=(x+1)&31; } }
 }
+extern void mark_row(u32 *a,u32 *s,u8 *mark,u32 x);                       /* 19 pairs of cells from pair x: mark[k*30]=1 where they differ */
 static void update_cells(u8 pf){
   static u8 mark[21][30]; u8 rows[29],nr=fine[pf]?29:28; u16 left=(psx[pf]>>3)&~1,tx=left&63,my=map_row(pf),r,i,lo=99,hi=0,nw=0;
   if(full[pf]){ full[pf]=0; for(r=0;r<ROWS;r++)rowmap[pf][r]=255; }
-  for(r=0;r<nr;r++) if(rowmap[pf][my+r&(ROWS-1)]!=(my+r&63)){ u16 r1=r; for(;r<nr&&rowmap[pf][my+r&(ROWS-1)]!=(my+r&63);r++,nw++)whole_row(pf,my+r&(ROWS-1),left,my+r&63);
-    if(!pf)damage_rows(my+r1,r-r1,left,19); }
+  { u8 *rm=rowmap[pf]; u16 m=my; for(r=0;r<nr;r++,m=m+1&63) if(rm[m&(ROWS-1)]!=m){ u16 r1=r; for(;r<nr&&rowmap[pf][my+r&(ROWS-1)]!=(my+r&63);r++,nw++)whole_row(pf,my+r&(ROWS-1),left,my+r&63);
+    if(!pf)damage_rows(my+r1,r-r1,left,19); m=my+r; } }
   if(nw==nr)return;
   for(r=0;r<nr;r++)rows[r]=0;
   for(i=0;i<npfl[pf];i++){ u16 l=pfl[pf][i]; scan_rows(lmap[l],SHADOW+((u32)l<<11),my,nr,tx,rows); }
   for(r=0;r<nr;r++) if(rows[r]){ if(lo==99)lo=r; hi=r;
-    for(i=0;i<npfl[pf];i++){ u16 l=pfl[pf][i]; u32 *a=(u32*)(lmap[l]+(my+r&63)*64),*s=(u32*)(SHADOW+SHROW(l,my+r)); u16 k,x=tx>>1; for(k=0;k<19;k++){ if(a[x]!=s[x])mark[k][r]=1; x=(x+1)&31; } } }
+    for(i=0;i<npfl[pf];i++){ u16 l=pfl[pf][i]; u32 *a=(u32*)(lmap[l]+(my+r&63)*64),*s=(u32*)(SHADOW+SHROW(l,my+r)); mark_row(a,s,mark[0]+r,tx>>1); } }
   if(lo==99)return;
   for(i=0;i<19;i++){ s16 st=-1; u16 c=left+i*2; for(r=lo;r<=hi+1;r++){ u8 was; u16 m=my+r&63,q=m&(ROWS-1);
       if(r<=hi&&(was=mark[i][r])){ mark[i][r]=0; if(!(c&2)&&mark[i+1][r]){ mark[i+1][r]=2; draw_cells(pf,c,q,m,4); } else if(was!=2)draw_cells(pf,c,q,m,2); if(st<0)st=r; }
@@ -408,7 +433,7 @@ typedef struct { s16 x0,x1,y0,y1; u8 ch,n; u8 o[24]; } Block;
 static Block blk[16]; static u16 nblk;
 static u8 cand[164],ncand;
 static u8 room(Block *me,u8 ch,s16 y0,s16 y1){ u16 i; for(i=0;i<nblk;i++) if(blk+i!=me&&blk[i].ch==ch&&y0<=blk[i].y1&&y1>=blk[i].y0)return 0; return 1; }
-static __attribute__((noinline)) void pack(void){
+static __attribute__((noinline,optimize("Os"))) void pack(void){
   u16 i,j; nblk=0;
   for(i=0;i<nobj;i++){ Obj *o=obj+i; s16 x0=o->x,x1=x0+o->W,y0=o->y<0?0:o->y,y1=o->y+o->H>224?224:o->y+o->H; if(o->hw!=1)continue;
     for(j=0;j<nblk;j++){ Block *k=blk+j; s16 a=x0<k->x0?x0:k->x0,b=x1>k->x1?x1:k->x1,c=y0<k->y0?y0:k->y0,d=y1>k->y1?y1:k->y1;
@@ -714,9 +739,9 @@ static void see(void){
   u16 i,k,n=0; for(i=0;i<nseen;i++) if((u16)(nframe-seen[i].t)<3)seen[n++]=seen[i]; nseen=n;
   for(i=0;i<nobj;i++) if(obj[i].hw==1){ Obj *o=obj+i; for(k=0;k<nseen;k++) if(seen[k].b==o->b&&seen[k].bank==o->bank&&seen[k].a==o->a)break; if(k==96)continue; if(k==nseen){ nseen++; seen[k].a=o->a; seen[k].b=o->b; seen[k].bank=o->bank; } seen[k].t=nframe; }
 }
-static u16 todo;                                                       /* slot + 1 whose pens are counted, to be chosen in the next picture */
+static u8 palnew; static u16 todo;                                                       /* slot + 1 whose pens are counted, to be chosen in the next picture */
 static __attribute__((noinline,optimize("Os"))) void recolour(u8 newb){              /* newb: bands have come in, enough work for this picture */
-  static u16 next; u16 i,q; if(nframe==1)todo=0; if(todo){ q=todo-1; todo=0; choose(q); if(q<QHW)poison_band(q); return; }
+  static u16 next,look; u16 i,q; if(palnew)palnew--; for(i=palnew?0:3;i<4;i++){ look=look?look-1:QHW; stale(look); palchg[look]=1; }                 /* some colours are written without passing through hook_pal */ if(nframe==1)todo=0; if(todo){ q=todo-1; todo=0; if(choose(q,0)&&q<QHW)poison_band(q); return; }
   if(newb)return;
   for(i=0;i<QHW+1;i++){ if(Q[i].cool)Q[i].cool--; if(!(nframe&127)&&Q[i].runs)Q[i].runs--; }
   for(i=0;i<224;i+=208){ q=SLOT(i); if(Q[q].flag&&!Q[q].cool){ count_band(q,1); todo=q+1; return; } }      /* the status text first */
@@ -730,7 +755,7 @@ static __attribute__((noinline,optimize("Os"))) void recolour(u8 newb){         
 static u8 new_bands(void){                                             /* bands of the map that come in need colours */
   u8 pf,n=0; u16 i; for(pf=0;pf<2;pf++) for(i=0;i<(ypos[pf]&15?15:14);i++){ u16 mb=((ypos[pf]>>4)+i)&31,q=mb&(BANDS-1); if(bandmap[pf][q]==mb)continue;
     bandmap[pf][q]=mb; if(pf&&flat){ if(!flatnew)continue; flatnew=0; q=0; } q+=pf?BANDS:0; if(todo){ todo=0; while(npl)hist[plist[--npl]]=0; }      /* that count is for another slot: later */
-    count_band(q,3); Q[q].runs=0; choose(q); poison_band(q); n=1; }
+    count_band(q,3); Q[q].runs=0; choose(q,1); poison_band(q); n=1; }
   return n;
 }
 
@@ -905,7 +930,7 @@ static __attribute__((noinline,optimize("Os"))) void native_enter(void){ was=0;
 static __attribute__((noinline,optimize("Os"))) void native_leave(void){ u8 *q=(u8*)chg; u16 k=sizeof chg; idle_flip(); blit_wait(); show=disp=0; CUST(0x9a)=0x0040; CUST(0x96)=0x0020; make_copper(); COPPER[5]=0x0201; CUSTL(0x80)=(u32)COPPER; CUST(0x88)=0; while(k--)*q++=1; { u32 *p=(u32*)F(0x9a8000),n=0x28000/4; while(n--)*p++=0; p=(u32*)SCR(0); n=2*0x12000/4; while(n--)*p++=0; } flush_colors(); make_copper(); set_screen(0); native=0; }
 static void render_native(u8 b){
   u16 i,p; nframe++;
-  if(pal_dirty){ pal_dirty=0; for(i=0;i<=QHW;i++)palchg[i]=1; }
+  if(pal_dirty){ pal_dirty=0; palnew=30; for(i=0;i<=QHW;i++)palchg[i]=1; }
 #ifdef DBG
   dbg[0]=dbg[1]=dbg[2]=0; dbg[3]=full[0]<<12|full[1]<<8|same0<<4|(ypos[0]&15);
 #endif

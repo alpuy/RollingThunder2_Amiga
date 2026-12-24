@@ -203,7 +203,7 @@ static void draw_sprite(u16 *e){
 /* ---------- frame composition ---------- */
 static u8 back;                                   /* screen being drawn */
 static volatile u8 show,disp,flip_pending,flip_ready;             /* last picture finished, the one on the screen, whether they differ, blits done */
-void render(void){
+__attribute__((optimize("Os"))) void render(void){
   u16 p,i,*sp=SPRAM+(GFXCTL&15)*512; u8 prim=0;
   if(exhausted&&since_flush>30) flush_colors(); since_flush++;
   if(roz_dirty||roz_rescan) scan_roz();
@@ -277,7 +277,7 @@ static u8 one_button(u8 r,u8 n){
   if(*m==1)return r;
   r=(r&~0x10)|0x20; if(*m==3)return (r&~3)|4; return r&3?r&~8:r;
 }
-static void read_input(void){
+static __attribute__((noinline,optimize("Os"))) void read_input(void){
   u8 a=one_button(joy(0x0c,0x80,0x4000),0),b=one_button(joy(0x0a,0x40,0x0400),1),c;
   if(keys[0x4e])a|=1; if(keys[0x4f])a|=2; if(keys[0x4d])a|=4; if(keys[0x4c])a|=8;   /* cursor keys */
   if(keys[0x63]||keys[0x31])a|=0x10;                                               /* Ctrl or Z: fire */
@@ -311,7 +311,7 @@ static void game_tick(u32 msp){
 extern u32 mastersp;
 void __attribute__((noinline)) idle_tick(void){ while((s32)(ticks-done)<0); }
 void __attribute__((noinline)) idle_flip(void){ while(flip_pending); }
-void engine_frame(void){
+__attribute__((optimize("Os"))) void engine_frame(void){
   if(W16(F(0x260002))) slave_main();
   flash_scan();
 #ifdef STAGE                                                           /* test builds: start at stage STAGE (0-7), checkpoint CHECKP */

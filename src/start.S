@@ -237,7 +237,11 @@ hook_objects:
 	rts
 | Next used one of the 576 sprite places (slave e5c): (%sp) = places left
 hook_sprites:
-	move.w	(%sp),%d6
+	tst.l	(%a0)				| used places usually come together
+	beq.s	7f
+	addq.l	#4,%a0
+	jmp	SROM+0xe68
+7:	move.w	(%sp),%d6
 1:	cmp.w	#8,%d6
 	bcs.s	2f
 	move.l	(%a0),%d0
