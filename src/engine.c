@@ -296,7 +296,7 @@ void slave_main(void){ call_sub(F(0x240486),F(0x26fff0)); }
 void engine_boot(void){ call_sub(F(0x240406),F(0x26fff0)); DPRAM(0x3a)=0xa6; }
 static void game_tick(u32 msp){
   read_input();
-  call_isr(0x4276,msp); GFXCTL=W16(0x10014e);
+  call_isr(0x4276,msp);                                       /* also latches GFXCTL and ROZCTL, both one step late */
   call_isr(F(0x2404ae),F(0x26fff0));
 }
 extern u32 mastersp;
