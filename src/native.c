@@ -42,7 +42,6 @@ static const u32 compp[3]={0x110000,0x153000,0x160000};                /* 44 byt
 #define SKYP  0x1cd800                    /* fixed layer 4: 52 bytes x 4 planes x 224, 8 bytes in */
 #define SKB 52
 #define FARM  0x1b1000                    /* mask of the far layers, used over the fixed one */
-#define YTOP 0x20
 
 u8 *pal_target[32]; volatile u8 pal_dirty;                            /* set by hook_pal */
 typedef struct { u16 rep[16]; u32 rgb[16]; u8 n,flag; u16 cool,runs; u32 tol; } Quant;
@@ -462,7 +461,7 @@ static __attribute__((noinline)) void hw_sprites(u8 b){
       else sg[1]=0xffffffff;
       for(j=0;j<k->n;j++){ Obj *o=obj+k->o[j]; cutn[j]=255; if(o->pri<7&&behind(o,CUTS+(ncut<16?ncut:15)*32)){ cutn[j]=ncut<15?ncut:15; ncut++; } }
       if(ncut){ same=0; sg[1]=0xffffffff; }
-      { u16 v=YTOP+k->y0,vs=YTOP+k->y1,x=0xa0+k->x0; pos=(u32)(v<<8|x>>1&255)<<16; ctl=(u32)((vs&255)<<8|0x80|(vs>>8)<<1|(x&1))<<16; }
+      { u16 v=YTOP+k->y0,vs=YTOP+k->y1,x=0xa0+k->x0; pos=(u32)(v<<8|x>>1&255)<<16; ctl=(u32)((vs&255)<<8|0x80|(v>>8)<<2|(vs>>8)<<1|(x&1))<<16; }
       e[0]=d[0]=pos; e[1]=d[1]=0; e[2]=d[2]=ctl; e[3]=d[3]=0; e+=4; d+=4;
       if(!same&&h){ u16 v=hwver; fill8(cb,0,h);
         for(j=0;j<k->n;j++){ Obj *o=obj+k->o[j]; u32 *im=hw_image(o); s16 y=o->y,rows=o->H;
@@ -677,8 +676,9 @@ static void see(void){
   u16 i,k,n=0; for(i=0;i<nseen;i++) if((u16)(nframe-seen[i].t)<3)seen[n++]=seen[i]; nseen=n;
   for(i=0;i<nobj;i++) if(obj[i].hw==1){ Obj *o=obj+i; for(k=0;k<nseen;k++) if(seen[k].b==o->b&&seen[k].bank==o->bank&&seen[k].a==o->a)break; if(k==96)continue; if(k==nseen){ nseen++; seen[k].a=o->a; seen[k].b=o->b; seen[k].bank=o->bank; } seen[k].t=nframe; }
 }
+static u16 todo;                                                       /* slot + 1 whose pens are counted, to be chosen in the next picture */
 static __attribute__((noinline)) void recolour(u8 newb){              /* newb: bands have come in, enough work for this picture */
-  static u16 next,todo; u16 i,q; if(nframe==1)todo=0; if(todo){ q=todo-1; todo=0; choose(q); if(q<QHW)poison_band(q); return; }
+  static u16 next; u16 i,q; if(nframe==1)todo=0; if(todo){ q=todo-1; todo=0; choose(q); if(q<QHW)poison_band(q); return; }
   if(newb)return;
   for(i=0;i<QHW+1;i++){ if(Q[i].cool)Q[i].cool--; if(!(nframe&127)&&Q[i].runs)Q[i].runs--; }
   for(i=0;i<224;i+=208){ q=SLOT(i); if(Q[q].flag&&!Q[q].cool){ count_band(q,1); todo=q+1; return; } }      /* the status text first */
@@ -691,7 +691,8 @@ static __attribute__((noinline)) void recolour(u8 newb){              /* newb: b
 
 static u8 new_bands(void){                                             /* bands of the map that come in need colours */
   u8 pf,n=0; u16 i; for(pf=0;pf<2;pf++) for(i=0;i<(ypos[pf]&15?15:14);i++){ u16 mb=((ypos[pf]>>4)+i)&31,q=mb&(BANDS-1); if(bandmap[pf][q]==mb)continue;
-    bandmap[pf][q]=mb; if(pf&&flat){ if(!flatnew)continue; flatnew=0; q=0; } q+=pf?BANDS:0; count_band(q,3); Q[q].runs=0; choose(q); poison_band(q); n=1; }
+    bandmap[pf][q]=mb; if(pf&&flat){ if(!flatnew)continue; flatnew=0; q=0; } q+=pf?BANDS:0; if(todo){ todo=0; while(npl)hist[plist[--npl]]=0; }      /* that count is for another slot: later */
+    count_band(q,3); Q[q].runs=0; choose(q); poison_band(q); n=1; }
   return n;
 }
 
@@ -732,11 +733,10 @@ static __attribute__((noinline)) void native_copper(u8 b){
   M((YTOP-1)<<8|0xd9,0xfffe) cop_dbg[b][0]=c+1; M(0x180,0)
 #endif
   for(y=0;;){ u16 n,nb=y+16&~15; u8 sw=0,bk0;
-    n=nx[0]<nx[1]?nx[0]:nx[1]; if(flat&&wrap[1]>y&&wrap[1]<n)n=wrap[1]; if((bgused||!BLNK)&&nb<n)n=nb; if(n>224)n=224;
+    n=nx[0]<nx[1]?nx[0]:nx[1]; if(flat&&wrap[1]>y&&wrap[1]<n)n=wrap[1]; if((bgused||!BLNK)&&nb<n)n=nb; if(n>224)n=224; if(y<256-YTOP&&n>256-YTOP)n=256-YTOP;      /* always a stop at the end of line 255: the wait for it must not come late */
     while(np&&n-y>=2+late*2){ c=load_bank(c,b,pq[0],pb[0],of,pp[0]<14?bgrgb[pp[0]]:0); late++; pq[0]=pq[1]; pb[0]=pb[1]; pp[0]=pp[1]; np--; }
     if(n>=224)break;
-    if(YTOP+n-1>255&&YTOP+y-1<=255){ M(0xffdf,0xfffe) }
-    M(((YTOP+n-1)&255)<<8|0xd9,0xfffe) y=n; late=0;
+    M(((YTOP+n-1)&255)<<8|0xe1,0xfffe) y=n; late=0;
     for(i=0;i<2;i++) if(y==wrap[i]){ cop_wrap[b][i]=c+1; if(!i){ for(h=0;h<8;h++){ M(0xe0+(h>>1)*8+(h&1)*2,0) } } else for(h=0;h<4;h++){ M(0xe6+h*8,0) } }
     for(i=0;i<2;i++) if(y==nx[i]){ k[i]++; nx[i]+=16; sw=1; if(nx[i]<224){ pq[np]=(i?BANDS:0)+((ypos[i]>>4)+k[i]+1&(BANDS-1)); pb[np]=bank[i][k[i]+1&1]; pp[np++]=nx[i]>>4; } }
     bk0=bank[0][k[0]&1]; of=(bk0^bank[1][k[1]&1])==1?0x1000|BLNK:0x1400|BLNK;

@@ -214,8 +214,10 @@ int4:	movem.l	%d0-%d1/%a0-%a1,-(%sp)
 	jsr	audio_int
 	movem.l	(%sp)+,%d0-%d1/%a0-%a1
 	rte
-int6:	move.w	#0x2000,0xdff09c
-	tst.b	0xbfdd00
+int6:	tst.b	0xbfdd00			| 60 times per second: a step of the game is due
+	move.w	#0x2000,0xdff09c
+	addq.l	#1,ticks
+	move.w	#0x8010,0xdff09c		| the rest (sound) at level 3
 	rte
 	.globl	crash
 crash:	move.w	#0x2700,%sr

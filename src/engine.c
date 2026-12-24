@@ -235,11 +235,17 @@ static void convert(u32 scr,u8 which){
   { u8 *t=chunky; chunky=chprev; chprev=t; }
 }
 static u16 *cop_bpl;
+/* The display runs at 50 Hz (PAL) and the game at its 60 steps per second, counted by a CIA timer. -DHZ60: 60 Hz display */
+#ifdef HZ60
+#define YTOP 0x20
+#else
+#define YTOP 0x3c
+#endif
 static void make_copper(void){
   u16 *c=COPPER,i;
 #define M(r,v) *c++=(r); *c++=(v);
   M(0x1fc,3) M(0x10c,0x0011) M(0x100,0x0211) M(0x102,0x4400) M(0x104,0x224) M(0x106,0x0c00)
-  M(0x092,0x38) M(0x094,0xb8) M(0x08e,0x2091) M(0x090,0x00b1) M(0x1e4,0x2100)   /* 288x224 window */
+  M(0x092,0x38) M(0x094,0xb8) M(0x08e,YTOP<<8|0x91) M(0x090,((YTOP+224)&255)<<8|0xb1) M(0x1e4,0x2100)   /* 288x224 window */
   M(0x108,0) M(0x10a,0) cop_bpl=c;
   for(i=0;i<8;i++){ M(0xe0+i*4,0) M(0xe2+i*4,0) }
   M(0xffff,0xfffe)
@@ -286,10 +292,13 @@ static void read_input(void){
 #include "sound.c"
 /* ---------- timing and game bridge ---------- */
 volatile u32 ticks; static u32 done; u32 frames_drawn;
-void vblank_int(void){
-  if(CUST(0x1e)&0x20){ ticks++; if(flip_pending&&(flip_ready||!blq_on)){ disp=show; if(native){ CUSTL(0x80)=(u32)NCOP(show); CUST(0x96)=0x8020; } else { set_screen(show); write_palette(); CUSTL(0x80)=(u32)COPPER; CUST(0x96)=0x0020; } CUST(0x88)=0; flip_pending=0; } }
-  CUST(0x9c)=0x30;
-  sound_tick();
+void vblank_int(void){                                          /* vertical blank, or a game tick (int6 asks for it with the copper's interrupt) */
+  u16 r=CUST(0x1e)&0x30; CUST(0x9c)=r;
+#ifdef HZ60
+  if(r&0x20){ ticks++; r|=0x10; }
+#endif
+  if(r&0x20){ if(flip_pending&&(flip_ready||!blq_on)){ disp=show; if(native){ CUSTL(0x80)=(u32)NCOP(show); CUST(0x96)=0x8020; } else { set_screen(show); write_palette(); CUSTL(0x80)=(u32)COPPER; CUST(0x96)=0x0020; } CUST(0x88)=0; flip_pending=0; } }
+  if(r&0x10) sound_tick();
 }
 void audio_int(void){ CUST(0x9c)=0x780; }
 void slave_main(void){ call_sub(F(0x240486),F(0x26fff0)); }
@@ -334,7 +343,12 @@ void engine_init(void){
   { u8 *q=(u8*)chg; u16 k=sizeof chg; while(k--)*q++=1; p=(u32*)F(0x9a8000); n=0x28000/4; while(n--)*p++=0; }
   flush_colors(); make_copper(); set_screen(0); ncol=1; roz_dirty=1;
   CUST(0x106)=0x0c00; CUST(0x180)=0; CUST(0x106)=0x0e00; CUST(0x180)=0; CUST(0x106)=0x0c00;
-  CUST(0x1dc)=0;                                           /* NTSC timing: 60 Hz like the arcade */
+#ifdef HZ60
+  CUST(0x1dc)=0;
+#else
+  CUST(0x1dc)=0x20;
+  *(volatile u8*)0xbfdf00=0; *(volatile u8*)0xbfd600=11822&255; *(volatile u8*)0xbfd700=11822>>8; *(volatile u8*)0xbfdd00=0x82; *(volatile u8*)0xbfdf00=0x11;   /* CIA-B timer B: 709379/11823 = 60 Hz */
+#endif
   CUSTL(0x80)=(u32)COPPER; CUST(0x88)=0; CUST(0x96)=0x83c0;
-  *(volatile u8*)0xbfe201=3; *(volatile u8*)0xbfed01=0x88; CUST(0x9a)=0xc028;
+  *(volatile u8*)0xbfe201=3; *(volatile u8*)0xbfed01=0x88; CUST(0x9a)=0xe038;
 }
