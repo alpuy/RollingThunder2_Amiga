@@ -365,6 +365,7 @@ static __attribute__((noinline)) void restore(u8 b){
 /* ---------- objects ---------- */
 typedef struct { s16 x,y; u8 W,H,pri,hw; u16 a,b,bank; u32 sum; } Obj;      /* hw 2: 64x64 block of the rotation plane */
 static Obj obj[164]; static u16 nobj; static u8 roz_native;
+static s16 roza0,roza1;                                                /* columns of the plane in use */
 static u8 sheet,sheeton,rozpri; static s16 rozu,rozv;                    /* plane pixel at the top left of the screen */
 /* Big explosions cover the picture every other frame with blocks of one colour (codes 10a0-10bc) that fades: the eye
    sees a mixture. Here the palettes are mixed half and half with that colour, which looks the same at any speed.
@@ -536,9 +537,10 @@ static __attribute__((noinline)) void sheet_update(void){              /* nothin
       op[p]=o0; op[p+1]=o1; d=(u8*)SHEET+(u32)rr*8*256+p*2;
       if(!(o0|o1)){ u32 *q=(u32*)(d+SHMASK); for(i=0;i<32;i++,q+=16)*q=0; continue; }
       for(c=0;c<4;c++){ u16 t=((u16*)v)[c]&0x1fff; if(!z[c]){ b[c]=(u32*)no_tile; continue; } if(c&&t==last){ b[c]=b[c-1]; continue; } last=t;
-        { u32 *q=roz_cell(t,y,ver,bank),*x=b[c]=px[c]; x[0]=q[0];x[1]=q[1];x[2]=q[2];x[3]=q[3];x[4]=q[4];x[5]=q[5];x[6]=q[6];x[7]=q[7]; } }
-      put_cells(b,d,8,64);
-      if(!(was&o0&o1&2)){ u32 *q=(u32*)(d+SHMASK); for(i=0;i<8;i++,q+=64){ u32 e=0; if(o0&o1&2)e=0xffffffff; else for(n=0;n<4;n++){ u32 x=b[n][i]; x|=x>>16; e=e<<8|(u8)(x|x>>8); } q[0]=q[16]=q[32]=q[48]=e; } } } }
+        b[c]=roz_cell(t,y,ver,bank); for(n=0;n<c;n++) if(b[n]==b[c]&&((((u16*)v)[n]^t)&0x1fff)){ u16 e; for(e=0;e<=c;e++) if(z[e]){ u32 *q=roz_cell(((u16*)v)[e]&0x1fff,y,ver,bank),*x=px[e]; b[e]=x; for(i=0;i<8;i++)*x++=*q++; } break; } }      /* two in the same place of the cache */
+      if(was&o0&o1&2){ put_cells(b,d,8,64); continue; }
+      { static u32 t[32]; u32 *x=t,*q=(u32*)d,e; put_cells(b,(u8*)t,8,4);
+        for(i=8;i;i--,q+=64){ e=q[0]=*x++; e|=q[16]=*x++; e|=q[32]=*x++; e|=q[48]=*x++; q[SHMASK/4]=q[SHMASK/4+16]=q[SHMASK/4+32]=q[SHMASK/4+48]=e; } } } }
 }
 static void sheet_blit(u8 b,s16 w,u16 n,s16 y,u16 h,u8 solid){          /* n words from w on, lines y.. of the screen */
   s16 x=psx[0]+w*16-rozu; u16 sh=(x&15)<<12,l=ypos[0]+y&(RING-1),sl=rozv+y&255,p=w&31; u32 dx=(x>>4)*2;
@@ -547,11 +549,14 @@ static void sheet_blit(u8 b,s16 w,u16 n,s16 y,u16 h,u8 solid){          /* n wor
     else { lwm=0; blit(0x0fca|sh,sh,a+SHMASK,62-n*2,a,62-n*2,d,RB-2-n*2,d,RB-2-n*2,(k*4)<<6|(n+1)); lwm=0xffff; }
     h-=k; l=l+k&(RING-1); sl=sl+k&255; }
 }
+static void sheet_ops(u32 *d,s16 cv,s16 w0,s16 nw){                    /* what the words of a row need, 24 bytes */
+  u8 *q=shop[cv&31],*o=(u8*)d; u16 p=w0&31,i; if(p<=8){ u32 *z=(u32*)(q+p); d[0]=z[0];d[1]=z[1];d[2]=z[2];d[3]=z[3];d[4]=z[4];d[5]=z[5]; } else for(i=0;i<nw;i++)o[i]=q[(p+i)&31];
+  for(i=nw;i<24;i++)o[i]=0;
+}
 static __attribute__((noinline)) void sheet_draw(u8 b){
   s16 w0=(rozu>>4)-1,nw=((rozu+287)>>4)-w0+1,cv=rozv>>3,ce=(rozv+223)>>3,i; u32 last[6]; s16 dw0=((psx[0]+w0*16-rozu)>>4)-(psx[0]>>4);      /* first word, counted from the left of the screen */
-  while(cv<=ce){ u8 *op=(u8*)last; s16 c1=cv,y,y1,lo=-1,hi=0; u32 cur[6]; u8 *q=shop[cv&31];
-    for(i=0;i<nw;i++)op[i]=q[(w0+i)&31]; for(;i<24;i++)op[i]=0;
-    for(c1=cv+1;c1<=ce;c1++){ u8 *o=(u8*)cur; q=shop[c1&31]; for(i=0;i<nw;i++)if(q[(w0+i)&31]!=op[i])break; if(i<nw)break; }
+  while(cv<=ce){ u8 *op=(u8*)last; s16 c1=cv,y,y1,lo=-1,hi=0; u32 cur[6];
+    sheet_ops(last,cv,w0,nw); for(c1=cv+1;c1<=ce;c1++){ sheet_ops(cur,c1,w0,nw); if(cur[0]!=last[0]||cur[1]!=last[1]||cur[2]!=last[2]||cur[3]!=last[3]||cur[4]!=last[4]||cur[5]!=last[5])break; }
     y=cv*8-rozv; y1=c1*8-rozv; if(y<0)y=0; if(y1>224)y1=224; cv=c1;
     for(i=0;i<nw;i++) if(op[i]){ if(lo<0)lo=i; hi=i+1; }
     if(lo<0)continue;
@@ -660,8 +665,8 @@ static __attribute__((noinline)) void count_band(u16 q,u16 step){               
         for(c=0;c<(r1-r0+1)*36;c+=step) if(CLS[v[c]])count_tile(0x1000|bk<<8,chrof(v[c]),SHA+(u32)v[c]*8,c&3,7,2,0); }
       if(!pf){ u16 *v,bk=TCTL[29]&7; if(vmove){ r0=r0<2?0:r0-2; r1=r1>25?27:r1+2; } v=VRAM+0x4408+r0*36;             /* the text next to it will soon be over it */
         for(c=0;c<(r1-r0+1)*36;c++) if(CLS[v[c]])count_tile(0x1000|bk<<8,chrof(v[c]),SHA+(u32)v[c]*8,c&1,3,6,0);
-        if(roz_native){ u8 wrap=((u16*)ROZCTL)[7]==0x4400; for(r=0;r<16;r+=2){ s16 l=rozv+sy+r,w=rozu>>3; u16 *m; if(!wrap&&(l<0||l>2047))continue; m=ROZRAM+(u32)(l>>3&255)*256;
-          for(i=0;i<37;i++,w++){ u16 t,bk; u8 *g; if(!wrap&&(w<0||w>255))continue; t=m[w&255]&0x1fff; if(roz_blank[t])continue; g=ROZ+((u32)t<<6)+(l&7)*8; bk=(GFXCTL>>8&15)<<8; for(x=r>>1&1;x<8;x+=2)if(g[x]!=255)count(bk|g[x],1); } } }
+        if(roz_native){ u8 wrap=((u16*)ROZCTL)[7]==0x4400; for(r=0;r<16;r+=2){ s16 l=rozv+sy+r,w=rozu>>3,v0=w,w1=w+36; u16 *m; if(!wrap){ if(roza0<w)w=roza0; if(roza1>w1)w1=roza1; } if(!wrap&&(l<0||l>2047))continue; m=ROZRAM+(u32)(l>>3&255)*256;
+          for(;w<=w1;w++){ u16 t,bk; u8 *g; if(!wrap&&(w<0||w>255))continue; if((w<v0||w>v0+36)&&((w*2+r)&7))continue;       /* less of what is still to come */ t=m[w&255]&0x1fff; if(roz_blank[t])continue; g=ROZ+((u32)t<<6)+(l&7)*8; bk=(GFXCTL>>8&15)<<8; for(x=r>>1&1;x<8;x+=2)if(g[x]!=255)count(bk|g[x],1); } } }
         for(i=0;i<nobj;i++){ Obj *o=obj+i;
           if(!o->hw&&o->y<sy+16&&o->y+o->H>sy){ u8 *g=objsrc(o); u16 z=o->a?32:16; for(r=0;r<z;r+=2)for(x=r>>1&1;x<z;x+=2){ u8 cc=g[r*32+x]; if(cc!=255)count(o->bank<<8|cc,1); } } } } }
     }
@@ -677,7 +682,7 @@ static __attribute__((noinline)) void recolour(u8 newb){              /* newb: b
   if(newb)return;
   for(i=0;i<QHW+1;i++){ if(Q[i].cool)Q[i].cool--; if(!(nframe&127)&&Q[i].runs)Q[i].runs--; }
   for(i=0;i<224;i+=208){ q=SLOT(i); if(Q[q].flag&&!Q[q].cool){ count_band(q,1); todo=q+1; return; } }      /* the status text first */
-  if((roz_native||vmove)&&(nframe&3)){ if(!Q[QHW].flag||Q[QHW].cool)return; next=QHW; }                                   /* its blocks are costly to redraw in new colours */
+  if((vmove||roz_native)&&(nframe&(sheet?1:3))){ if(!Q[QHW].flag||Q[QHW].cool)return; next=QHW; }                                   /* its blocks are costly to redraw in new colours */
   for(i=0;i<QHW+1;i++){ q=next; next=next==QHW?0:next+1; if(Q[q].flag&&!Q[q].cool&&(q==QHW||(band_y(q)<224&&!(flat&&q>=BANDS&&(q>BANDS||vmove)))))break; } if(i==QHW+1)return;
   if(q==QHW){ for(i=0;i<nseen;i++){ Obj t,*o=&t; u8 *g; u16 x,y,z; t.a=seen[i].a; t.b=seen[i].b; t.bank=seen[i].bank; g=objsrc(o); z=t.a?32:16; for(y=0;y<z;y+=2)for(x=y>>1&1;x<z;x+=2){ u8 c=g[y*32+x]; if(c!=255)count(t.bank<<8|c,2); } } }
   else count_band(q,1);
@@ -779,13 +784,13 @@ static void native_scroll(u8 b){
 
 /* ---------- control ---------- */
 static __attribute__((noinline)) u8 roz_needs_cpu(void){                                        /* also decides whether the plane is shown as blocks */
-  static s16 row=256; static s16 a0,a1,b0,b1; u16 p=GFXCTL>>12&7; s16 r,x; s16 *c=ROZCTL; s32 u,v; roz_native=0;
+  static s16 row=256; static s16 b0,b1; u16 p=GFXCTL>>12&7; s16 r,x; s16 *c=ROZCTL; s32 u,v; roz_native=0;
   if(p<3)return 0;                                                    /* hidden behind the playfields */
   if(!roz_blank_done)blank_table();
-  if(roz_dirty||nframe==1){ roz_dirty=0; roz_rescan=1; row=0; a0=b0=999; a1=b1=-1; }
-  if(row<256){ u16 *m=ROZRAM+row*256; for(r=0;r<2;r++,row++) for(x=0;x<256;x++) if(!roz_blank[*m++&0x1fff]){ if(x<a0)a0=x; if(x>a1)a1=x; if(row<b0)b0=row; if(row>b1)b1=row; } }
-  if(c[0]!=0x100||c[1]||c[2]||c[3]!=0x100)return row<256||a1>=0;
-  if(row>=256){ if(a1<0)return 0; u=((s32)c[4]<<12>>16)+38; v=(s32)c[5]<<12>>16; if(((u16*)c)[7]!=0x4400&&(u>a1*8+7||u+288<=a0*8||v>b1*8+7||v+224<=b0*8))return 0; }
+  if(roz_dirty||nframe==1){ roz_dirty=0; roz_rescan=1; row=0; roza0=b0=999; roza1=b1=-1; }
+  if(row<256){ u16 *m=ROZRAM+row*256; for(r=0;r<2;r++,row++) for(x=0;x<256;x++) if(!roz_blank[*m++&0x1fff]){ if(x<roza0)roza0=x; if(x>roza1)roza1=x; if(row<b0)b0=row; if(row>b1)b1=row; } }
+  if(c[0]!=0x100||c[1]||c[2]||c[3]!=0x100)return row<256||roza1>=0;
+  if(row>=256){ if(roza1<0)return 0; u=((s32)c[4]<<12>>16)+38; v=(s32)c[5]<<12>>16; if(((u16*)c)[7]!=0x4400&&(u>roza1*8+7||u+288<=roza0*8||v>b1*8+7||v+224<=b0*8))return 0; }
   roz_native=1; return 0;
 }
 static u8 layer_used(u16 l){                                          /* has the map layer any tile at all? */
