@@ -196,6 +196,7 @@ int3:	movem.l	%d0-%d1/%a0-%a1,-(%sp)
 	add.w	#32,%d0
 	and.w	#0x1fff,%d0
 	move.w	%d0,blq_tail
+	move.w	2(%a0),0x46(%a1)
 	move.w	(%a0),0x58(%a1)
 	bra.s	2f
 1:	clr.b	blq_on

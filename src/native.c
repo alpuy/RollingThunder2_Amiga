@@ -266,16 +266,17 @@ static void poison_band(u16 q){                                       /* everyth
 /* Blits are queued: the interrupt at the end of one starts the next, so the CPU goes on meanwhile. The picture is shown
    once the queue is empty, or the next one has seen it empty: blit_wait must come before the first blit of a picture.
    Otherwise only code that touches what a queued blit uses must call it. */
-typedef struct { u16 con0,con1,cm,bm,am,dm; u32 c,b,a,d; u16 size,pad; } Blit;
+typedef struct { u16 con0,con1,cm,bm,am,dm; u32 c,b,a,d; u16 size,lwm; } Blit;      /* lwm: BLTALWM */
+static u16 lwm=0xffff;
 #define BLITQ F(0x9cc000)                                                /* 256 entries of 32 bytes; also in start.S */
 volatile u16 blq_head,blq_tail; volatile u8 blq_on;
 void __attribute__((noinline)) blit_wait(void){ while(blq_on); flip_ready=1; }   /* what waits to be shown is complete */
 static __attribute__((noinline)) void blit(u16 con0,u16 con1,u32 a,s16 am,u32 bb,s16 bm,u32 c,s16 cm,u32 d,s16 dm,u16 size){
   u16 n=(blq_head+32)&0x1fff; Blit *e; while(n==blq_tail);
-  e=(Blit*)(BLITQ+(u32)blq_head); e->con0=con0; e->con1=con1; e->cm=cm; e->bm=bm; e->am=am; e->dm=dm; e->c=c; e->b=bb; e->a=a; e->d=d; e->size=size;
+  e=(Blit*)(BLITQ+(u32)blq_head); e->con0=con0; e->con1=con1; e->cm=cm; e->bm=bm; e->am=am; e->dm=dm; e->c=c; e->b=bb; e->a=a; e->d=d; e->size=size; e->lwm=lwm;
   __asm__ volatile("move.w #0x2300,%%sr":::"cc","memory");
   if(blq_on)blq_head=n;
-  else { blq_on=1; CUSTL(0x40)=*(u32*)&e->con0; CUSTL(0x60)=*(u32*)&e->cm; CUSTL(0x64)=*(u32*)&e->am; CUSTL(0x48)=c; CUSTL(0x4c)=bb; CUSTL(0x50)=a; CUSTL(0x54)=d; CUST(0x58)=size; }
+  else { blq_on=1; CUSTL(0x40)=*(u32*)&e->con0; CUSTL(0x60)=*(u32*)&e->cm; CUSTL(0x64)=*(u32*)&e->am; CUSTL(0x48)=c; CUSTL(0x4c)=bb; CUSTL(0x50)=a; CUSTL(0x54)=d; CUST(0x46)=lwm; CUST(0x58)=size; }
   __asm__ volatile("move.w #0x2000,%%sr":::"cc","memory");
 }
 static void blit_copy(u32 s,u32 d,u16 w,u16 h){ blit(0x09f0,0,s,RB-w*2,0,0,0,0,d,RB-w*2,h<<6|w); }
@@ -364,6 +365,7 @@ static __attribute__((noinline)) void restore(u8 b){
 /* ---------- objects ---------- */
 typedef struct { s16 x,y; u8 W,H,pri,hw; u16 a,b,bank; u32 sum; } Obj;      /* hw 2: 64x64 block of the rotation plane */
 static Obj obj[164]; static u16 nobj; static u8 roz_native;
+static u8 sheet,sheeton,rozpri; static s16 rozu,rozv;                    /* plane pixel at the top left of the screen */
 /* Big explosions cover the picture every other frame with blocks of one colour (codes 10a0-10bc) that fades: the eye
    sees a mixture. Here the palettes are mixed half and half with that colour, which looks the same at any speed.
    flashp: its pen, 0 when there is none. The pens of the status text stay as they are. */
@@ -383,7 +385,9 @@ static __attribute__((noinline)) void collect(void){
     W=a&0x200?ww+1:(ww+1)>>1; H=hh+1; if(W==33)W=32; if(H==33)H=32; if(W==17)W=16; if(H==17)H=16;
     if(o->y+H>512)o->y-=512; if(o->y>=224||o->y+H<=0||o->x>=288||o->x+W<=0)continue;
     o->W=W; o->H=H; o->pri=c3&7; o->a=a&0x200; o->b=e[1]; o->bank=c3>>4&15; o->hw=(W==H&&W==(a&0x200?32:16)); o++; nobj++; }
-  if(roz_native){ s16 u=((s32)ROZCTL[4]<<12>>16)+38,v=(s32)ROZCTL[5]<<12>>16,x,y; u8 pr=GFXCTL>>12&7,wrap=((u16*)ROZCTL)[7]==0x4400;   /* unscaled: 1 plane pixel = 1 pixel */
+  sheet=0;
+  if(roz_native){ s16 u=((s32)ROZCTL[4]<<12>>16)+38,v=(s32)ROZCTL[5]<<12>>16,x,y; u8 pr=GFXCTL>>12&7; rozu=u; rozv=v; rozpri=pr; for(i=0;i<npfl[0]&&(TCTL[16+pfl[0][i]]&7)<=pr;i++); if(i==npfl[0]){ sheet=1; return; } }
+  if(roz_native){ s16 u=rozu,v=rozv,x,y; u8 pr=rozpri,wrap=((u16*)ROZCTL)[7]==0x4400;   /* unscaled: 1 plane pixel = 1 pixel */
     for(y=-(v&63);y<224;y+=64) for(x=-(u&63);x<288;x+=64){ s16 mx=(s16)(u+x)>>6,my=(s16)(v+y)>>6; u16 used=0,*m; u32 sum=0,*z; if(nobj>=164)return; if(wrap){ mx&=31;my&=31; } else if(mx<0||my<0||mx>31||my>31)continue;
       m=ROZRAM+my*2048+mx*8; for(i=0;i<8&&!used;i++,m+=248){ u16 j,c=0xffff; for(j=0;j<8;j++,m++) if(*m!=c){ c=*m; if(!roz_blank[c&0x1fff]){used=1;break;} } if(used)break; }
       if(!used)continue; z=(u32*)(ROZRAM+my*2048+mx*8); for(i=8;i;i--,z+=124){ u16 j; for(j=4;j;j--)sum=(sum<<5|sum>>27)+*z++; }      /* blocks are kept by what they show: wheels turn */
@@ -485,15 +489,17 @@ static __attribute__((noinline)) void roz_conv(u8 *g,u32 *d,u16 j,u16 j1,s16 y,u
     z=acc|acc>>16; if((u8)(z|z>>8)!=0xff) for(acc=x=0;x<8;x++){ u8 c=g[x],v; acc+=acc; if(c!=255){ v=t[c]; if(!v)v=map_pen(q,(u16)bank<<8|c); acc|=spread[v]; } }
     *d++=acc; }
 }
+static u32 *roz_cell(u16 code,s16 y,u16 ver,u8 bank){                   /* a cell at screen line y, from the cache */
+  u16 l=ypos[0]+y,h=(code^l<<5^bank<<3)&(RZN-1); u32 t0=(u32)code<<16|(l&15)<<8|bank|0x80;
+  if(roz_blank[code])return (u32*)no_tile;
+  if(rztag[h][0]!=t0||rztag[h][1]!=ver){ rztag[h][0]=t0; rztag[h][1]=ver; roz_conv(ROZ+((u32)code<<6),rzc[h],0,8,y,bank); }
+  return rzc[h];
+}
 static void roz_row(u16 *m,u16 *k,s16 y,s16 y0,s16 y1,u16 ver,u8 bank,u8 *a,u32 sz){             /* a whole row of 8 cells */
   u32 px[8][8],*b[8]; u16 c,j,j0=y<y0?y0-y:0,j1=y+8>y1?y1-y:8,last=0xffff; u8 part=j0||j1<8;
   if(j0>=j1)return;
-  for(c=0;c<8;c++){ u16 code=k[c]=m[c],h; u8 *g; u32 t0; code&=0x1fff; if(code==last){ b[c]=b[c-1]; continue; } last=code;
-    if(roz_blank[code]){ b[c]=(u32*)no_tile+j0; continue; } g=ROZ+((u32)code<<6);
-    if(part){ b[c]=px[c]+j0; roz_conv(g,px[c],j0,j1,y,bank); continue; }
-    h=(code^(u16)(ypos[0]+y)<<5^bank<<3)&(RZN-1); t0=(u32)code<<16|(ypos[0]+y&15)<<8|bank|0x80; b[c]=rzc[h];
-    if(rztag[h][0]!=t0||rztag[h][1]!=ver){ u16 i; for(i=0;i<c;i++) if(b[i]==rzc[h]){ for(j=0;j<8;j++)px[i][j]=b[i][j]; b[i]=px[i]; }      /* its place is taken over */
-      rztag[h][0]=t0; rztag[h][1]=ver; roz_conv(g,rzc[h],0,8,y,bank); } }
+  for(c=0;c<8;c++){ u16 code=k[c]=m[c]; code&=0x1fff; if(code==last){ b[c]=b[c-1]; continue; } last=code; b[c]=px[c]+j0;
+    if(roz_blank[code])b[c]=(u32*)no_tile; else if(part)roz_conv(ROZ+((u32)code<<6),px[c],j0,j1,y,bank); else { u32 *q=roz_cell(code,y,ver,bank); for(j=0;j<8;j++)px[c][j]=q[j]; } }
   a+=(u32)(y+j0-y0)*40; put_cells(b,a,j1-j0,10); put_cells(b+4,a+4,j1-j0,10); a+=sz;
   for(j=0;j<j1-j0;j++){ u32 v=0,w=0; u16 p;
     for(c=0;c<4;c++){ u32 z=b[c][j]; z|=z>>16; v=v<<8|(u8)(z|z>>8); z=b[c+4][j]; z|=z>>16; w=w<<8|(u8)(z|z>>8); }
@@ -503,6 +509,59 @@ static void roz_cells(Obj *o,u16 slot,s16 y0,s16 y1,u8 all){           /* (re)dr
   u16 *m=ROZRAM+(o->b>>5)*2048+(o->b&31)*8,*k=ROZCODES(slot),r; u8 *a=(u8*)BOBLG+(u32)slot*5120; u32 sz=(u32)(y1-y0)*40;
   for(r=0;r<8;r++,m+=256,k+=8){ s16 ya=o->y+r*8,yb=ya+7; u16 v; if(yb<0||ya>223)continue; if(ya<0)ya=0; if(yb>223)yb=223; v=bandver[SLOT(ya)]+bandver[SLOT(yb)]*3;
     if(all||v!=ROZVER(slot)[r]||first_diff((u32*)m,(u32*)k,4)!=4){ ROZVER(slot)[r]=v; roz_row(m,k,o->y+r*8,y0,y1,v,o->bank&15,a,sz); } }
+}
+/* The plane when no tiles are in front of it (the truck of the first stage): the part on the screen is kept converted in
+   a sheet of 512x256 pixels, a ring both ways. It is drawn in pieces as wide as they come: a plain copy where it is
+   solid, twice as fast as masked blits. Works in units of 16 pixels of the plane ("words"). */
+#define SHSLOTS 30                                                     /* large cache slots left when it is in use */
+#define SHEET (BOBLG+SHSLOTS*5120L)                                      /* 64 bytes x 4 planes x 256, then its mask, 4 times */
+#define SHMASK 0x10000
+#define shc  ((u32(*)[32])F(0x41a000))                                  /* the two cells of each word */
+#define shop ((u8(*)[32])F(0x41b000))                                  /* 0 empty, 1 mixed, 2 solid */
+#define shrow ((u16*)F(0x41b400))
+#define shver ((u16*)F(0x41b440))
+static u8 roz_class(u16 code){                                        /* 0 empty, 1 mixed, 2 solid */
+  static u8 *const cl=(u8*)FB+0x41c000; u8 v; code&=0x1fff; if(roz_blank[code])return 0; v=cl[code];
+  if(!v){ u8 *g=ROZ+((u32)code<<6); u16 i; for(i=0;i<64&&g[i]!=255;i++); v=cl[code]=i==64?2:1; } return v;
+}
+static __attribute__((noinline)) void sheet_update(void){              /* nothing may be waiting for the blitter */
+  static u32 out[2]={0xfffefffe,0xfffefffe}; s16 w0=(rozu>>4)-1,w1=(rozu+287)>>4,w,cv; u8 bank=GFXCTL>>8&15,wrap=((u16*)ROZCTL)[7]==0x4400; u16 i;
+  if(!sheeton){ sheeton=1; for(i=0;i<32;i++){ shrow[i]=0xffff; for(w=0;w<32;w++)shop[i][w]=1; } for(i=NSM+SHSLOTS;i<NSM+NLG;i++)bobs[i].k1=0xffffffff; }
+  for(cv=rozv>>3;cv<=(rozv+223)>>3;cv++){ u16 rr=cv&31,ver; s16 y=cv*8-rozv; u32 *k=shc[rr],*m=(u32*)(ROZRAM+(u32)(cv&255)*256); u8 *op=shop[rr],in=wrap||(cv>=0&&cv<256);
+    ver=(bandver[SLOT(y)]+bandver[SLOT(y+7)]*3)*16+(ypos[0]+y&15); if(shrow[rr]!=(u16)cv||shver[rr]!=ver){ shrow[rr]=cv; shver[rr]=ver; for(i=0;i<32;i++)k[i]=0xffffffff; }
+    for(w=w0&~1;w<=w1;w+=2){ u16 p=w&31,c,n,last=0xffff; u32 *v=in&&(wrap||(w>=0&&w<128))?m+(w&127):out,*b[4],px[4][8]; u8 *d,z[4],o0,o1,was;      /* 4 cells at a time */
+      if(v[0]==k[p]&&v[1]==k[p+1])continue;
+      k[p]=v[0]; k[p+1]=v[1]; was=op[p]&op[p+1]; for(c=0;c<4;c++)z[c]=v==out?0:roz_class(((u16*)v)[c]);
+      o0=z[0]&z[1]&2?2:z[0]||z[1]; o1=z[2]&z[3]&2?2:z[2]||z[3]; if(!(o0|o1|op[p]|op[p+1]))continue;
+      op[p]=o0; op[p+1]=o1; d=(u8*)SHEET+(u32)rr*8*256+p*2;
+      if(!(o0|o1)){ u32 *q=(u32*)(d+SHMASK); for(i=0;i<32;i++,q+=16)*q=0; continue; }
+      for(c=0;c<4;c++){ u16 t=((u16*)v)[c]&0x1fff; if(!z[c]){ b[c]=(u32*)no_tile; continue; } if(c&&t==last){ b[c]=b[c-1]; continue; } last=t;
+        { u32 *q=roz_cell(t,y,ver,bank),*x=b[c]=px[c]; x[0]=q[0];x[1]=q[1];x[2]=q[2];x[3]=q[3];x[4]=q[4];x[5]=q[5];x[6]=q[6];x[7]=q[7]; } }
+      put_cells(b,d,8,64);
+      if(!(was&o0&o1&2)){ u32 *q=(u32*)(d+SHMASK); for(i=0;i<8;i++,q+=64){ u32 e=0; if(o0&o1&2)e=0xffffffff; else for(n=0;n<4;n++){ u32 x=b[n][i]; x|=x>>16; e=e<<8|(u8)(x|x>>8); } q[0]=q[16]=q[32]=q[48]=e; } } } }
+}
+static void sheet_blit(u8 b,s16 w,u16 n,s16 y,u16 h,u8 solid){          /* n words from w on, lines y.. of the screen */
+  s16 x=psx[0]+w*16-rozu; u16 sh=(x&15)<<12,l=ypos[0]+y&(RING-1),sl=rozv+y&255,p=w&31; u32 dx=(x>>4)*2;
+  while(h){ u16 k=h; u32 a,d; if(l+k>RING)k=RING-l; if(sl+k>256)k=256-sl; a=SHEET+(u32)sl*256+p*2; d=BUF(b)+(u32)l*LINE+dx;
+    if(solid)blit(0x09f0|sh,0,a,64-n*2,0,0,0,0,d,RB-n*2,(k*4)<<6|n);
+    else { lwm=0; blit(0x0fca|sh,sh,a+SHMASK,62-n*2,a,62-n*2,d,RB-2-n*2,d,RB-2-n*2,(k*4)<<6|(n+1)); lwm=0xffff; }
+    h-=k; l=l+k&(RING-1); sl=sl+k&255; }
+}
+static __attribute__((noinline)) void sheet_draw(u8 b){
+  s16 w0=(rozu>>4)-1,nw=((rozu+287)>>4)-w0+1,cv=rozv>>3,ce=(rozv+223)>>3,i; u32 last[6]; s16 dw0=((psx[0]+w0*16-rozu)>>4)-(psx[0]>>4);      /* first word, counted from the left of the screen */
+  while(cv<=ce){ u8 *op=(u8*)last; s16 c1=cv,y,y1,lo=-1,hi=0; u32 cur[6]; u8 *q=shop[cv&31];
+    for(i=0;i<nw;i++)op[i]=q[(w0+i)&31]; for(;i<24;i++)op[i]=0;
+    for(c1=cv+1;c1<=ce;c1++){ u8 *o=(u8*)cur; q=shop[c1&31]; for(i=0;i<nw;i++)if(q[(w0+i)&31]!=op[i])break; if(i<nw)break; }
+    y=cv*8-rozv; y1=c1*8-rozv; if(y<0)y=0; if(y1>224)y1=224; cv=c1;
+    for(i=0;i<nw;i++) if(op[i]){ if(lo<0)lo=i; hi=i+1; }
+    if(lo<0)continue;
+    { u8 a[24]; for(i=0;i<nw;i++)a[i]=op[i]!=0;                         /* a: still to be drawn with a mask */
+      for(i=lo;i<hi;){ s16 e=i,f,g; if(op[i]!=2){ i++; continue; } while(e<hi&&op[e]==2&&(e==i||(w0+e&31)))e++;            /* solid from i to e, not over the end of the ring */
+        f=dw0+i<0?i:i+1; g=e==nw?e:e-1;                                /* its first and last word get their masks unless they are out of sight */
+        if(g-f>=3){ s16 x; sheet_blit(b,w0+f,e-f,y,y1-y,1); for(x=f;x<g;x++)a[x]=0; }
+        i=e; }
+      for(i=lo;i<hi;){ s16 e=i; if(!a[i]){ i++; continue; } while(e<hi&&(a[e]||(e+1<hi&&a[e+1]&&!op[e]))&&(e==i||(w0+e&31)))e++; sheet_blit(b,w0+i,e-i,y,y1-y,0); i=e; } }
+    { u16 l=ypos[0]+y&(RING-1),h=y1-y,k=l+h>RING?RING-l:h; s16 x=(psx[0]+(w0+lo)*16-rozu)>>4; damage(b,(u32)l*LINE+x*2,hi-lo+1,k*4); if(k<h)damage(b,x*2,hi-lo+1,(h-k)*4); } }
 }
 /* What the front tiles hide of a blitter object: one bit per pixel, 64 a row. 0 nothing, 1 a part, 2 all of it */
 #define cov ((u32(*)[2])F(0x9a7b00))
@@ -547,7 +606,7 @@ static __attribute__((noinline)) void bob_draw(Obj *o,u8 b){
   u32 k1=(u32)o->b<<16|(u8)(ypos[0]+o->y)<<8|(o->hw==2?0x88|(o->bank&7):o->bank<<4|(o->a?1:0)),k2=(u32)(o->W<<8|o->H)<<16|(u8)(y0-o->y)<<8|(u8)(y1-o->y),a,m,d; u32 sz; u16 bobver=0; u8 hid=hidden(o,y0,y1); if(hid==2)return;
   for(yy=y0-(ypos[0]+y0&15);yy<y1;yy+=16)bobver=bobver*7+bandver[SLOT(yy)];
   if(o->hw==2){ k1=(k1&0xffff)|o->sum<<16; k2=(k2&0xffff)|(o->sum&0xffff0000); }
-  lo=big?NSM:0; hi=big?NSM+NLG:NSM;
+  lo=big?NSM:0; hi=big?NSM+(sheet?SHSLOTS:NLG):NSM; if(!sheet)sheeton=0;
   for(i=lo;i<hi;i++){ z=bobs+i; if(z->k1==k1&&z->k2==k2&&(z->ver==bobver||o->hw==2))break; if(!f||(u16)(nframe-z->used)>(u16)(nframe-f->used))f=z; }
   if(i==hi){ u8 xs[72]; u8 *g=objsrc(o); u16 zz=o->a?32:16; u16 x,fl=o->b&0x4000; z=f; if((u16)(nframe-z->used)<2)return;       /* cache full this frame */
     z->k1=k1; z->k2=k2; z->ver=bobver; i=z-bobs; if(o->hw==2){ u16 n; u32 *q=(u32*)(BOBLG+(u32)(i-NSM)*5120+8); for(n=h*8;n;n--,q=(u32*)((u8*)q+10))*(u16*)q=0; roz_cells(o,i-NSM,y0,y1,1); goto ready; } a=big?BOBLG+(u32)(i-NSM)*5120:BOBSM+(u32)i*1536; sz=(u32)(wd+1)*8*h; m=a+sz;
@@ -601,7 +660,9 @@ static __attribute__((noinline)) void count_band(u16 q,u16 step){               
         for(c=0;c<(r1-r0+1)*36;c+=step) if(CLS[v[c]])count_tile(0x1000|bk<<8,chrof(v[c]),SHA+(u32)v[c]*8,c&3,7,2,0); }
       if(!pf){ u16 *v,bk=TCTL[29]&7; if(vmove){ r0=r0<2?0:r0-2; r1=r1>25?27:r1+2; } v=VRAM+0x4408+r0*36;             /* the text next to it will soon be over it */
         for(c=0;c<(r1-r0+1)*36;c++) if(CLS[v[c]])count_tile(0x1000|bk<<8,chrof(v[c]),SHA+(u32)v[c]*8,c&1,3,6,0);
-        for(i=0;i<nobj;i++){ Obj *o=obj+i; if(o->hw==2&&o->y<sy+16&&o->y+64>sy){ for(r=0;r<16;r+=2){ s16 yy=sy+r-o->y; u16 *m; if(yy<0||yy>63)continue; m=ROZRAM+((o->b>>5)*8+(yy>>3))*256+(o->b&31)*8; for(x=r>>1&1;x<64;x+=2){ u8 cc=ROZ[((u32)(m[x>>3]&0x1fff)<<6)+(yy&7)*8+(x&7)]; if(cc!=255)count((o->bank&15)<<8|cc,1); } } }
+        if(roz_native){ u8 wrap=((u16*)ROZCTL)[7]==0x4400; for(r=0;r<16;r+=2){ s16 l=rozv+sy+r,w=rozu>>3; u16 *m; if(!wrap&&(l<0||l>2047))continue; m=ROZRAM+(u32)(l>>3&255)*256;
+          for(i=0;i<37;i++,w++){ u16 t,bk; u8 *g; if(!wrap&&(w<0||w>255))continue; t=m[w&255]&0x1fff; if(roz_blank[t])continue; g=ROZ+((u32)t<<6)+(l&7)*8; bk=(GFXCTL>>8&15)<<8; for(x=r>>1&1;x<8;x+=2)if(g[x]!=255)count(bk|g[x],1); } } }
+        for(i=0;i<nobj;i++){ Obj *o=obj+i;
           if(!o->hw&&o->y<sy+16&&o->y+o->H>sy){ u8 *g=objsrc(o); u16 z=o->a?32:16; for(r=0;r<z;r+=2)for(x=r>>1&1;x<z;x+=2){ u8 cc=g[r*32+x]; if(cc!=255)count(o->bank<<8|cc,1); } } } } }
     }
 }
@@ -775,6 +836,7 @@ static void native_enter(void){
   full[0]=full[1]=full[2]=0; flatnew=1; for(i=0;i<BANDS;i++)bandmap[0][i]=bandmap[1][i]=255;
   for(i=0;i<=QHW;i++){ palchg[i]=1; bandver[i<BANDS?i:0]=++bvgen; Q[i].n=0; Q[i].flag=0; Q[i].cool=8; Q[i].runs=0; Q[i].tol=3000; }
   for(i=0;i<256+HWB;i++){ hwtag[i]=0xffffffff; hwtver[i]=hwver; } for(i=0;i<256;i++)hwlast[i]=0; { u32 *q=SIG(0,0,0); for(i=0;i<128*46;i++)*q++=0xffffffff; q=SIG(2,0,0); for(i=0;i<64*46;i++)*q++=0xffffffff; } for(i=0;i<NSM+NLG;i++){ bobs[i].k1=0xffffffff; bobs[i].used=nframe-1000; }
+  sheeton=0; p=(u32*)F(0x41c000); n=0x2000/4; while(n--)*p++=0;
   p=(u32*)rztag; n=RZN*2; while(n--)*p++=0;
   { s16 k; for(k=-255;k<256;k++)sqr[k]=(s32)k*k; } p=TTG; n=4096; while(n--)*p++=0xffffffff;
   p=(u32*)HUDP; n=NHUD*2432/4; while(n--)*p++=0;
@@ -791,12 +853,12 @@ static void render_native(u8 b){
   dbg[0]=dbg[1]=dbg[2]=0; dbg[3]=full[0]<<12|full[1]<<8|same0<<4|(ypos[0]&15);
 #endif
   collect(); pack(); see(); recolour(new_bands());
-  window(1,newset); window(0,newset); window(2,newset); newset=0; blit_wait(); update_cells(1);
+  window(1,newset); window(0,newset); window(2,newset); newset=0; blit_wait(); if(sheet)sheet_update(); update_cells(1);
   update_cells(2); merge_back(b);
 #ifdef CHECK
   check(b);
 #endif
   update_cells(0); restore(b);
-  maskp=MASKS; for(p=0;p<8;p++) for(i=0;i<nobj;i++) if(obj[i].hw!=1&&obj[i].pri==p)bob_draw(obj+i,b);
+  maskp=MASKS; for(p=0;p<8;p++){ for(i=0;i<nobj;i++) if(obj[i].hw!=1&&obj[i].pri==p)bob_draw(obj+i,b); if(sheet&&p==rozpri)sheet_draw(b); }
   hud(b); hw_sprites(b); native_palette(); backdrop(); show_copper(b); native_scroll(b); meter(b);
 }
