@@ -202,7 +202,7 @@ static void draw_sprite(u16 *e){
 
 /* ---------- frame composition ---------- */
 static u8 back;                                   /* screen being drawn */
-static volatile u8 show,flip_pending;
+static volatile u8 show,disp,flip_pending,flip_ready;             /* last picture finished, the one on the screen, whether they differ, blits done */
 void render(void){
   u16 p,i,*sp=SPRAM+(GFXCTL&15)*512; u8 prim=0;
   if(exhausted&&since_flush>30) flush_colors(); since_flush++;
@@ -277,7 +277,7 @@ static void read_input(void){
 /* ---------- timing and game bridge ---------- */
 volatile u32 ticks; static u32 done; u32 frames_drawn;
 void vblank_int(void){
-  if(CUST(0x1e)&0x20){ ticks++; if(flip_pending&&!blq_on){ if(native){ CUSTL(0x80)=(u32)NCOP(show); CUST(0x96)=0x8020; } else { set_screen(show); write_palette(); CUSTL(0x80)=(u32)COPPER; CUST(0x96)=0x0020; } CUST(0x88)=0; flip_pending=0; } }
+  if(CUST(0x1e)&0x20){ ticks++; if(flip_pending&&(flip_ready||!blq_on)){ disp=show; if(native){ CUSTL(0x80)=(u32)NCOP(show); CUST(0x96)=0x8020; } else { set_screen(show); write_palette(); CUSTL(0x80)=(u32)COPPER; CUST(0x96)=0x0020; } CUST(0x88)=0; flip_pending=0; } }
   CUST(0x9c)=0x30;
   sound_tick();
 }
@@ -302,12 +302,13 @@ void engine_frame(void){
     skipped=0;
     if(native_setup()){
       if(!native) native_enter();
-      idle_flip(); back=show^1; render_native(back);
+      for(back=0;back==show||back==disp;back++);               /* three pictures: one shown, one waiting, one being drawn */
+      render_native(back); idle_flip();
     } else {
       if(native) native_leave();
       render(); idle_flip(); update_palette(); back=show^1; convert(SCR(back),back);
     }
-    show=back; flip_pending=1; frames_drawn=ticks;
+    flip_ready=0; show=back; flip_pending=1; frames_drawn=ticks;
   }
   if((s32)(ticks-done)>12) done=ticks-6;                      /* never try to catch up a long stall */
 #ifdef METER
