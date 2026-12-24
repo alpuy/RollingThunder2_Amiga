@@ -37,7 +37,7 @@ del juego, de sus instrucciones y tablas. Para probarla, `FBASE=40080000` en el 
 - `src/native.c`, fases: doble playfield de 4+4 planos con scroll por hardware; el copper da 15+15 colores a cada banda
   de 16 líneas; personajes con 4 parejas de sprites de 64 píxeles; marcador, objetos con zoom y camión con el blitter.
   Las capas con otra velocidad de scroll y la capa fija del fondo se funden con el blitter en el playfield trasero, trayendo
-  en cada trozo solo las capas que se ven (`merge_back`; `make DEF=-DCHECK` lo compara en el banco con el método simple). Los blits
+  en cada trozo solo las capas que se ven (`merge_back`; `make DEF="-DCHECK -Os"` lo compara en el banco con el método simple). Los blits
   van en una cola por interrupción (`blit`, y `int3` en `src/start.S`), así la CPU sigue trabajando mientras tanto.
   El scroll vertical también es por hardware y exacto a la línea: cada playfield es un anillo de 256 líneas y al subir o bajar solo
   se dibujan las filas nuevas. Las paletas de los dos playfields van por separado, cada una con su propia posición, y el copper las
@@ -47,6 +47,9 @@ del juego, de sus instrucciones y tablas. Para probarla, `FBASE=40080000` en el 
   Pantalla a 50 Hz (PAL) y juego a sus 60 pasos por segundo, contados por un temporizador del CIA-B (`int6`); así una de cada cinco
   imágenes avanza dos pasos. `make DEF=-DHZ60` da pantalla a 60 Hz.
   Las grandes explosiones, que en el arcade tapan la pantalla un cuadro sí y otro no, se hacen mezclando las paletas a la mitad.
+  Prioridades, como en la placa: entre los objetos gana el último de la lista, y después una capa los tapa si su prioridad es mayor.
+  Como los sprites por hardware van delante de todo, se les recorta lo que quede detrás de casillas, marcador, camión u otros
+  objetos (`behind`, `over`). Cuando el plano de rotación va al fondo (sala de control de la fase 4) hace de capa 0 (`plane_map`).
 - `src/engine.c`, intro, título y escenas con rotación o zoom de plano: dibujado por CPU a 256 colores.
 
 ## Sonido

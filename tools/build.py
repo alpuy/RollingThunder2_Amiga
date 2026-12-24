@@ -120,7 +120,8 @@ def main(romdir,out):
     hooks={l.split()[2]:int(l.split()[0],16) for l in open(out+'/engine.sym')}
     pm=patch_master(bytes(m),hooks);ps=patch_slave(bytes(s),hooks);print('patched operands: master',pm.log,'slave',ps.log)
     d0=interleave(rd('rts1_data0.13s'),rd('rts1_data1.13p'));e=rd('rts1_data2.13r');d1=interleave(e,np.full_like(e,255))
-    sha=rd('rts_sha0.7n');r=sha.reshape(-1,8);cls=np.where((r==255).all(1),1,np.where((r==0).all(1),0,2)).astype(np.uint8)
+    # tile codes 2000-3fff, which the game does not use, stand for the tiles of the rotation plane
+    sha=rd('rts_sha0.7n');sha=np.array(sha);sha[0x10000:0x20000]=np.packbits(rd('rts_roz0.1a').reshape(-1,64)!=255,axis=1).reshape(-1);r=sha.reshape(-1,8);cls=np.where((r==255).all(1),1,np.where((r==0).all(1),0,2)).astype(np.uint8);cls[0x1000]=0
     low=b''.join([d0.tobytes(),d1.tobytes(),bytes(ps.d),bytes(pm.d[:0x24100])]);open(out+'/low.bin','wb').write(low)
     rel=[0x920000+0x80000+a for a in ps.rel]+[0x920000+0xa0000+a for a in pm.rel];n=len(rel)       # where the loader finds them
     for l in subprocess.run(['m68k-linux-gnu-readelf','-rW',out+'/engine.elf'],capture_output=True,text=True,check=True).stdout.split('\n'):
