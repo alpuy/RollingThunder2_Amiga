@@ -39,9 +39,13 @@ del juego, de sus instrucciones y tablas. Para probarla, `FBASE=40080000` en el 
   Las capas con otra velocidad de scroll y la capa fija del fondo se funden con el blitter en el playfield trasero, trayendo
   en cada trozo solo las capas que se ven (`merge_back`; `make DEF=-DCHECK` lo compara en el banco con el método simple). Los blits
   van en una cola por interrupción (`blit`, y `int3` en `src/start.S`), así la CPU sigue trabajando mientras tanto.
-  Al subir o bajar, el blitter desplaza lo dibujado en bandas de 16 líneas, cada banda se lleva su paleta (`SL`, `move_bands`) y
-  solo se dibujan las filas nuevas; al parar, la posición se ajusta a la línea exacta.
+  El scroll vertical también es por hardware y exacto a la línea: cada playfield es un anillo de 256 líneas y al subir o bajar solo
+  se dibujan las filas nuevas. Las paletas de los dos playfields van por separado, cada una con su propia posición, y el copper las
+  cambia en la línea que toque (`native_copper`). Si el playfield trasero se mueve sobre una capa fija, usa una sola paleta (`flat`).
+  El camión se guarda convertido en una lámina continua (`sheet_*`): copia directa donde es macizo y con máscara en los bordes.
   Triple búfer: una imagen en pantalla, otra terminada en espera y otra dibujándose, así no se espera al barrido.
+  Pantalla a 50 Hz (PAL) y juego a sus 60 pasos por segundo, contados por un temporizador del CIA-B (`int6`); así una de cada cinco
+  imágenes avanza dos pasos. `make DEF=-DHZ60` da pantalla a 60 Hz.
   Las grandes explosiones, que en el arcade tapan la pantalla un cuadro sí y otro no, se hacen mezclando las paletas a la mitad.
 - `src/engine.c`, intro, título y escenas con rotación o zoom de plano: dibujado por CPU a 256 colores.
 
@@ -58,14 +62,14 @@ en los 4 canales de Paula leyendo las muestras de fast RAM. Los efectos quitan u
   siguiente, los jefes y el final del juego con los créditos. Es con ayudas (vida infinita, arranque cerca de la salida; en la 7 y
   en parte de las otras, sin enemigos vivos): nadie ha jugado una partida entera de principio a fin.
 - Velocidad en FS-UAE con fast RAM, 9 lecturas por fase andando y disparando. "Dibujados" son los cuadros que se ven por segundo
-  (el arcade: 60); la lógica va aparte, porque el motor se salta dibujos para no frenar el juego:
+  (la pantalla va a 50, el arcade a 60); la lógica va aparte, porque el motor se salta dibujos para no frenar el juego:
 
   | CPU | Dibujados/s, media (mín-máx) | Pasos de lógica/s, media (mín) |
   |---|---|---|
-  | 68020 a 14 MHz | 23 (5-60) | 58 (38) |
-  | 68030 a ~30 MHz | 49 (19-60) | 60 (55) |
+  | 68020 a 14 MHz | 23 (5-50) | 58 (39) |
+  | 68030 a ~30 MHz | 45 (19-50) | 60 (58) |
 
-  En el 030, lo más lento es la fase 3 (37 de media) y lo más rápido, la 4 (60). FS-UAE no modela la caché de datos del 030.
+  Lo más lento es el camión de la fase 1: en el banco, unos 24 con el 030 y 7-9 con el 020. FS-UAE no modela la caché de datos del 030.
   Opciones: `tools/play.sh KICK SALIDA --uae_cpu_model=68030 --uae_cpu_multiplier=0 --uae_cpu_frequency=27000000` (el emulador
   redondea: medido con un bucle de registros, son 30,7 MHz).
 - El cargador se ha probado en FS-UAE con la fast RAM en `$200000`, `$08000000` y `$40000000`, no en una tarjeta real.
