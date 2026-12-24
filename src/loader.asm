@@ -2,8 +2,13 @@
 ; loads the data there, corrects the addresses in it (reloc.bin), stops the OS and starts the engine.
 ; The files are made for a block at $200000. LOW: its first part is only filled by the engine, once the OS is gone, so it
 ; may still be in use now; only the rest has to be free.
+; It can be started from a Shell in the directory of the files, or by a double click on its icon.
 	machine	68020
 _LVOForbid=-132
+_LVOGetMsg=-372
+_LVOReplyMsg=-378
+_LVOWaitPort=-384
+_LVOCurrentDir=-126
 _LVOPermit=-138
 _LVOSupervisor=-30
 _LVOAllocAbs=-204
@@ -25,13 +30,40 @@ BLOCK=$800000
 RELOC=$7ec000				; where the list goes, past the end of low.bin
 	section	code,code
 start:	move.l	4.w,a6
+	move.l	276(a6),a2			; ThisTask
+	tst.l	172(a2)				; pr_CLI: 0 if the Workbench started it; then a message comes
+	bne.s	.cli
+	lea	92(a2),a2			; pr_MsgPort
+	move.l	a2,a0
+	jsr	_LVOWaitPort(a6)
+	move.l	a2,a0
+	jsr	_LVOGetMsg(a6)
+	lea	wbmsg(pc),a0
+	move.l	d0,(a0)
+.cli:
 	lea	dosname(pc),a1
 	moveq	#36,d0
 	jsr	_LVOOpenLibrary(a6)
 	move.l	d0,a5
 	tst.l	d0
 	beq	exit
-	lea	gfxname(pc),a1
+	move.l	wbmsg(pc),d0
+	beq.s	.gfx
+	move.l	d0,a0
+	move.l	36(a0),a0			; sm_ArgList: the icon, and where it is
+	move.l	(a0),d1
+	exg	a5,a6
+	jsr	_LVOCurrentDir(a6)
+	lea	olddir(pc),a0
+	move.l	d0,(a0)
+	lea	conname(pc),a0			; there is no output: a window that stays until it is closed, if something is written
+	move.l	a0,d1
+	move.l	#1006,d2
+	jsr	_LVOOpen(a6)
+	lea	out(pc),a0
+	move.l	d0,(a0)
+	exg	a5,a6
+.gfx:	lea	gfxname(pc),a1
 	moveq	#39,d0
 	jsr	_LVOOpenLibrary(a6)
 	move.l	d0,a4
@@ -132,13 +164,33 @@ start:	move.l	4.w,a6
 super:	move.w	#$2700,sr
 	jmp	(a3)
 fail:	bsr	print
-	move.l	a5,a1
+	move.l	wbmsg(pc),d0
+	beq.s	.lib
+	exg	a5,a6
+	move.l	out(pc),d1
+	beq.s	.dir
+	jsr	_LVOClose(a6)
+.dir:	move.l	olddir(pc),d1
+	jsr	_LVOCurrentDir(a6)
+	exg	a5,a6
+.lib:	move.l	a5,a1
 	jsr	_LVOCloseLibrary(a6)
-exit:	moveq	#20,d0
+exit:	move.l	wbmsg(pc),d2
+	beq.s	.cli
+	jsr	_LVOForbid(a6)			; so that the code is not taken away before the end
+	move.l	d2,a1
+	jsr	_LVOReplyMsg(a6)
+.cli:	moveq	#20,d0
 	rts
 print:	exg	a5,a6
-	jsr	_LVOOutput(a6)
-	move.l	d0,d1
+	move.l	wbmsg(pc),d0
+	beq.s	.cli
+	move.l	out(pc),d0
+	bne.s	.to
+	exg	a5,a6
+	rts
+.cli:	jsr	_LVOOutput(a6)
+.to:	move.l	d0,d1
 	move.l	a3,d2
 	moveq	#0,d3
 .l:	tst.b	(a3,d3.l)
@@ -173,6 +225,10 @@ files:	dc.l	$140000,$c0000
 	dc.b	"reloc.bin",0
 	even
 	dc.l	0
+wbmsg:	dc.l	0
+olddir:	dc.l	0
+out:	dc.l	0
+conname:dc.b	"CON:20/40/600/70/Rolling Thunder 2/AUTO/CLOSE/WAIT",0
 dosname:dc.b	"dos.library",0
 gfxname:dc.b	"graphics.library",0
 msg_load:dc.b	"Rolling Thunder 2 - loading...",10,0

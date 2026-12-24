@@ -105,7 +105,7 @@ static OpTile *oplist[6]; static PaTile *palist[6];
 extern void draw_opaque(OpTile *l),draw_partial(PaTile *l);
 static u8 cover[29][48];                /* one bit per pixel column and 8-line band; bit 8 = screen x 0 */
 static s16 cover_fy;
-static void list_layer(u16 i){
+static __attribute__((optimize("Os"))) void list_layer(u16 i){
   static const u8 adj[4]={4,2,1,0};
   u16 bank=TCTL[24+i]&7,x,y,tx,ty,nx,ny,sh; s16 px,py; u16 *map; u16 scr=i<4; u8 cull;
   OpTile *o=oplist[i]=(OpTile*)(LISTMEM+i*0x6000); PaTile *q=palist[i]=(PaTile*)(LISTMEM+i*0x6000+0x2800);

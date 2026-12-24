@@ -32,6 +32,10 @@ dirección de `reloc.bin`. Esa lista la hace `tools/build.py`: las del motor sal
 del juego, de sus instrucciones y tablas. Para probarla, `FBASE=40080000` en el banco pone la RAM en esa dirección y avisa
 (`OLD ADDRESS`) de cualquier acceso a la antigua.
 
+Desde el Workbench: copiar el contenido de `build/disk`, menos la carpeta `s`, a un cajón y doble clic en `rthun2`. El icono
+(`tools/icon.py`, dibujo propio) va con el programa. El cargador trabaja entonces en el directorio del icono y, si algo falla, lo
+dice en una ventana y vuelve al Workbench. Desde el Shell: `cd` a la carpeta y `rthun2`. Una vez en marcha, no se vuelve al sistema.
+
 ## Dibujado
 
 - `src/native.c`, fases: doble playfield de 4+4 planos con scroll por hardware; el copper da 15+15 colores a cada banda
@@ -59,6 +63,9 @@ del juego, de sus instrucciones y tablas. Para probarla, `FBASE=40080000` en el 
 - Colores (`choose` en `src/native.c`): cambiar los 15 de una franja obliga a redibujarla entera, así que los nuevos solo se usan
   si mejoran el error total más de un 25 % o si alguno de los actuales queda claramente mal (`GAIN`, `MOK`, `WOK`).
   El juego cambia colores sin avisar al motor (al perder una vida), así que cada imagen se repasa alguna franja (`stale`).
+- Peleas: las posturas nuevas se convierten de 4 en 4 píxeles (`hw_strip`), las piezas que no se pisan se juntan sin leer lo que
+  hay debajo (`compose_or`), un bloque recortado que no cambia no se rehace (suma en `hw_sprites`), los recortes del decorado fijo
+  se guardan entre imágenes (`cut_find`) y los objetos con zoom usan `zoom_row`.
 
 ## Sonido
 
@@ -77,8 +84,8 @@ en los 4 canales de Paula leyendo las muestras de fast RAM. Los efectos quitan u
 
   | CPU | Dibujados/s, media (mín-máx) | Pasos de lógica/s, media (mín) |
   |---|---|---|
-  | 68020 a 14 MHz | 31 (6-50) | 58 (39) |
-  | 68030 a ~30 MHz | 45 (20-50) | 60 (58) |
+  | 68020 a 14 MHz | 32 (7-50) | 58 (35) |
+  | 68030 a ~30 MHz | 45 (23-50) | 60 (57) |
 
   Lo más lento es el camión de la fase 1: en los peores momentos, 6-8 con el 020. FS-UAE no modela la caché de datos del 030.
   Opciones: `tools/play.sh KICK SALIDA --uae_cpu_model=68030 --uae_cpu_multiplier=0 --uae_cpu_frequency=27000000` (el emulador

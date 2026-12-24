@@ -409,28 +409,39 @@ scan_rows:
 	bls.s	1f
 	move.w	%d4,%d5
 1:	sub.w	%d5,%d4
-	subq.w	#1,%d4			| after it, -1
-	subq.w	#1,%d5
+	add.w	%d4,%d4				| both as places to enter the runs of compares, 4 bytes each
+	add.w	%d4,%d4
+	neg.w	%d4
+	add.w	%d5,%d5
+	add.w	%d5,%d5
+	neg.w	%d5
 	add.w	%d3,%d3			| byte offset of c
 	subq.w	#1,%d7
-2:	lea	(%a2,%d6.w),%a0
-	move.w	%d6,%d2
+2:	move.w	%d6,%d2
 	and.w	#0x0fff,%d2		| the shadow has 32 rows
-	lea	(%a3,%d2.w),%a1
-	add.w	%d3,%a0
-	add.w	%d3,%a1
-	move.w	%d5,%d0
-3:	cmpm.l	(%a0)+,(%a1)+
-	dbne	%d0,3b
+	move.w	%d6,%d0
+	add.w	%d3,%d0
+	lea	(%a2,%d0.w),%a0
+	move.w	%d2,%d0
+	add.w	%d3,%d0
+	lea	(%a3,%d0.w),%a1
+	jmp	3f(%pc,%d5.w)
+	.rept	19
+	cmpm.l	(%a0)+,(%a1)+
 	bne.s	5f
-	move.w	%d4,%d0
-	bmi.s	6f
+	.endr
+3:	tst.w	%d4
+	beq.s	6f
 	lea	(%a2,%d6.w),%a0
 	lea	(%a3,%d2.w),%a1
-4:	cmpm.l	(%a0)+,(%a1)+
-	dbne	%d0,4b
-	beq.s	6f
+	jmp	4f(%pc,%d4.w)
 5:	move.b	#1,(%a4)
+	bra.s	6f
+	.rept	19
+	cmpm.l	(%a0)+,(%a1)+
+	bne.s	5b
+	.endr
+4:
 6:	addq.l	#1,%a4
 	add.w	#128,%d6
 	and.w	#0x1fff,%d6
@@ -544,76 +555,52 @@ split8:	movem.l	%d2-%d7/%a2-%a3,-(%sp)
 	movem.l	(%sp)+,%d2-%d7/%a2-%a3
 	rts
 
-| u32 hw_strip(u8 *pixels, u32 *pen_table, u8 *out, u32 or, s32 step, u32 rows, u32 flip): a column 8 pixels wide of an object
-| -> mask and four planes, 20 bytes a row. Pens 255 (and 254 with or=0x01010101) are clear and have 0 in the table.
-| Returns the rows left when a pen has no colour yet, or 0
-	.globl	hw_strip
+| u32 hw_strip(u8 *pixels, u32 *pen_table, u8 *out, s32 step, u32 rows, u32 flip): a column 8 pixels wide of an object
+| -> mask and four planes, 20 bytes a row. Clear pens have 0 in the table, and those without a colour yet 0x10: with four
+| pixels to a register the upper half of each byte is free, and a 1 there tells. Returns the rows left then, or 0
+	.globl	hw_strip,compose_or
 	.type	hw_strip,@function
-	.macro	PXB src
-	add.l	%d1,%d1
-	move.b	\src,%d0
-	or.l	(%a1,%d0.l*4),%d1
-	.endm
-	.macro	ISCLR src,d,t				| bit 7 of the bytes that are clear pens
-	move.l	\src,\d
-	or.l	%d3,\d
-	move.l	\d,\t
-	and.l	#0x7f7f7f7f,\t
-	add.l	#0x01010101,\t
-	and.l	\t,\d
-	and.l	#0x80808080,\d
+	.macro	QUAD a,b,c,d,r
+	moveq	#0,\r
+	moveq	#1,%d4
+	add.l	\a&~3(%a2),%d4			| four clear pixels
+	beq.s	3f
+	move.b	\a(%a2),%d0
+	move.l	(%a1,%d0.l*4),\r
+	add.l	\r,\r
+	move.b	\b(%a2),%d0
+	or.l	(%a1,%d0.l*4),\r
+	add.l	\r,\r
+	move.b	\c(%a2),%d0
+	or.l	(%a1,%d0.l*4),\r
+	add.l	\r,\r
+	move.b	\d(%a2),%d0
+	or.l	(%a1,%d0.l*4),\r
+3:
 	.endm
 	.macro	STRIP flip
-1:	move.l	(%a2),%d4
-	and.l	4(%a2),%d4
-	addq.l	#1,%d4
-	beq	7f
-	moveq	#0,%d1
+1:
 	.if	\flip
-	lea	8(%a2),%a0
-	.rept	8
-	PXB	-(%a0)
-	.endr
+	QUAD	7,6,5,4,%d1
+	QUAD	3,2,1,0,%d2
 	.else
-	move.l	%a2,%a0
-	.rept	8
-	PXB	(%a0)+
-	.endr
+	QUAD	0,1,2,3,%d1
+	QUAD	4,5,6,7,%d2
 	.endif
+	move.b	%d1,%d4
+	or.b	%d2,%d4
+	and.b	%d3,%d4
+	bne	9f
+	lsl.l	#4,%d1
+	or.l	%d2,%d1
+	beq.s	7f
 	move.l	%d1,%d4
 	swap	%d4
 	or.l	%d1,%d4
 	move.w	%d4,%d5
 	lsr.w	#8,%d5
 	or.b	%d5,%d4
-	cmp.b	#0xff,%d4
-	beq.s	2f
-	.if	\flip
-	ISCLR	4(%a2),%d5,%d6
-	ISCLR	(%a2),%d2,%d6
-	lsr.l	#4,%d2
-	or.l	%d2,%d5
-	move.b	%d5,%d2
-	moveq	#9,%d6
-	.else
-	ISCLR	(%a2),%d5,%d6
-	ISCLR	4(%a2),%d2,%d6
-	lsr.l	#4,%d2
-	or.l	%d2,%d5
-	lsr.l	#3,%d5
-	move.b	%d5,%d2
-	moveq	#7,%d6
-	.endif
-	lsr.l	%d6,%d5
-	or.b	%d5,%d2
-	lsr.l	%d6,%d5
-	or.b	%d5,%d2
-	lsr.l	%d6,%d5
-	or.b	%d5,%d2
-	or.b	%d4,%d2
-	not.b	%d2
-	bne	9f
-2:	move.b	%d4,(%a3)
+	move.b	%d4,(%a3)
 	move.b	%d1,16(%a3)
 	rol.l	#8,%d1
 	move.b	%d1,4(%a3)
@@ -621,28 +608,31 @@ split8:	movem.l	%d2-%d7/%a2-%a3,-(%sp)
 	move.b	%d1,8(%a3)
 	rol.l	#8,%d1
 	move.b	%d1,12(%a3)
-3:	add.l	%a4,%a2
+	add.l	%a4,%a2
 	lea	20(%a3),%a3
 	dbra	%d7,1b
 	bra	8f
-7:	clr.b	(%a3)
-	clr.b	4(%a3)
-	clr.b	8(%a3)
-	clr.b	12(%a3)
-	clr.b	16(%a3)
-	bra	3b
+7:	move.b	%d1,(%a3)
+	move.b	%d1,4(%a3)
+	move.b	%d1,8(%a3)
+	move.b	%d1,12(%a3)
+	move.b	%d1,16(%a3)
+	add.l	%a4,%a2
+	lea	20(%a3),%a3
+	dbra	%d7,1b
+	bra	8f
 	.endm
 hw_strip:
 	movem.l	%d2-%d7/%a2-%a4,-(%sp)
-	move.l	40(%sp),%a2
-	move.l	44(%sp),%a1
-	move.l	48(%sp),%a3
-	move.l	52(%sp),%d3
-	move.l	56(%sp),%a4
-	move.l	60(%sp),%d7
+	movem.l	40(%sp),%a2-%a4
+	exg	%a3,%a1
+	move.l	%a4,%a3
+	move.l	52(%sp),%a4
+	move.l	56(%sp),%d7
 	moveq	#0,%d0
+	moveq	#-16,%d3
 	subq.w	#1,%d7
-	tst.l	64(%sp)
+	tst.l	60(%sp)
 	bne	5f
 	STRIP	0
 5:	STRIP	1
@@ -651,4 +641,175 @@ hw_strip:
 	move.w	%d7,%d0
 	addq.w	#1,%d0
 	movem.l	(%sp)+,%d2-%d7/%a2-%a4
+	rts
+
+| u32 zoom_row(u8 *s, u8 *xs, u8 *t, u8 *d, u8 *m, u32 st, u32 W, u32 cut): a line of a scaled object: pixels s[xs[..]] through
+| the pens t to four planes at d and masks at m, st bytes each. Pens from cut on are clear. -> a pen without a colour, or -1
+	.globl	zoom_row
+	.type	zoom_row,@function
+zoom_row:
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	movem.l	48(%sp),%a0-%a4
+	move.l	68(%sp),%a6
+	move.l	72(%sp),%d6
+	move.l	76(%sp),%d5
+	lea	spread,%a5
+	moveq	#0,%d0
+	moveq	#0,%d1
+	move.l	%a6,%d7
+	subq.w	#1,%d7
+1:	moveq	#0,%d2
+	moveq	#0,%d3
+	moveq	#8,%d4
+	cmp.w	%d4,%d6
+	bcc.s	2f
+	move.w	%d6,%d4
+	beq.s	5f
+2:	subq.w	#1,%d4
+3:	move.b	(%a1)+,%d0
+	move.b	(%a0,%d0.w),%d1
+	add.l	%d2,%d2
+	add.b	%d3,%d3
+	cmp.b	%d5,%d1
+	bcc.s	4f
+	move.b	(%a2,%d1.w),%d0
+	beq.s	9f
+	or.l	(%a5,%d0.w*4),%d2
+	addq.b	#1,%d3
+4:	dbra	%d4,3b
+	subq.w	#8,%d6
+	bcc.s	5f
+	neg.w	%d6				| pixels missing in the last byte
+	lsl.l	%d6,%d2
+	lsl.b	%d6,%d3
+	moveq	#0,%d6
+5:	move.l	%a6,%d0
+	add.l	%d0,%d0
+	move.b	%d3,(%a4)
+	move.b	%d3,(%a4,%a6.l)
+	move.b	%d3,(%a4,%a6.l*2)
+	add.l	%a6,%d0
+	move.b	%d3,(%a4,%d0.l)
+	addq.l	#1,%a4
+	move.b	%d2,(%a3,%d0.l)
+	lsr.l	#8,%d2
+	move.b	%d2,(%a3,%a6.l*2)
+	lsr.l	#8,%d2
+	move.b	%d2,(%a3,%a6.l)
+	lsr.l	#8,%d2
+	move.b	%d2,(%a3)+
+	moveq	#0,%d0
+	dbra	%d7,1b
+	moveq	#-1,%d1
+9:	move.l	%d1,%d0
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+
+| u32 cut_row(u16 *map, u16 *end, u32 n, u32 *q, u8 *shapes, u32 rows, s32 x): add the shapes of n map cells, the first one
+| x pixels left of bit 0, to the longs at q; at end the map goes on 64 cells before. -> 0: all of them empty
+	.globl	cut_row
+	.type	cut_row,@function
+cut_row:movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	movem.l	48(%sp),%a0-%a1
+	move.l	56(%sp),%d6
+	movem.l	60(%sp),%a2-%a3
+	move.l	68(%sp),%d7
+	move.l	72(%sp),%d5
+	lea	FB+0x900000,%a4			| CLS
+	lsl.w	#3,%d7
+	neg.w	%d7				| 8 bytes of code a row
+	moveq	#0,%d4
+	subq.w	#1,%d6
+1:	cmp.l	%a0,%a1
+	bne.s	2f
+	lea	-128(%a0),%a0
+2:	moveq	#0,%d0
+	move.w	(%a0)+,%d0
+	tst.b	(%a4,%d0.l)
+	bne.s	4f
+3:	subq.l	#8,%d5
+	dbra	%d6,1b
+	move.l	%d4,%d0
+	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+4:	lea	(%a3,%d0.l*8),%a5
+	move.l	%a2,%a6
+	moveq	#1,%d4
+	move.l	%d5,%d3
+	bmi.s	6f
+	jmp	5f(%pc,%d7.w)
+	.rept	8
+	moveq	#0,%d0
+	move.b	(%a5)+,%d0
+	lsl.l	%d3,%d0
+	or.l	%d0,(%a6)+
+	.endr
+5:	bra.s	3b
+6:	neg.l	%d3
+	jmp	7f(%pc,%d7.w)
+	.rept	8
+	moveq	#0,%d0
+	move.b	(%a5)+,%d0
+	lsr.l	%d3,%d0
+	or.l	%d0,(%a6)+
+	.endr
+7:	bra	3b
+
+| void compose_or(u32 *dst, u32 *im, u32 rows, u32 dx, u32 *cut): the same where nothing has been put yet; cut: a long per
+| row with the pixels to leave out, or 0
+	.type	compose_or,@function
+	.macro	PUT cut
+1:	.if	\cut
+	move.l	(%a2)+,%d7
+	not.l	%d7
+	move.l	(%a1)+,%d3
+	and.l	%d7,%d3
+	.else
+	move.l	(%a1)+,%d3
+	.endif
+	beq.s	3f
+	lsl.l	%d2,%d3
+	beq.s	4f
+	.rept	4
+	move.l	(%a1)+,%d5
+	.if	\cut
+	and.l	%d7,%d5
+	.endif
+	move.l	%d5,%d6
+	lsr.l	%d1,%d5
+	or.l	%d5,(%a0)+
+	lsl.l	%d2,%d6
+	or.l	%d6,(%a0)+
+	.endr
+	dbra	%d0,1b
+	bra	9f
+4:	.rept	4
+	move.l	(%a1)+,%d5
+	.if	\cut
+	and.l	%d7,%d5
+	.endif
+	lsr.l	%d1,%d5
+	or.l	%d5,(%a0)
+	addq.l	#8,%a0
+	.endr
+	dbra	%d0,1b
+	bra	9f
+3:	lea	16(%a1),%a1
+	lea	32(%a0),%a0
+	dbra	%d0,1b
+	bra	9f
+	.endm
+compose_or:
+	movem.l	%d2-%d7/%a2,-(%sp)
+	movem.l	32(%sp),%a0-%a1
+	movem.l	40(%sp),%d0-%d1
+	moveq	#32,%d2
+	sub.l	%d1,%d2
+	subq.w	#1,%d0
+	move.l	48(%sp),%a2
+	tst.l	48(%sp)
+	bne	5f
+	PUT	0
+5:	PUT	1
+9:	movem.l	(%sp)+,%d2-%d7/%a2
 	rts

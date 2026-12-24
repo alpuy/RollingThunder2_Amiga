@@ -20,4 +20,5 @@ disk: build/low.bin src/loader.asm
 	mkdir -p build/disk/s
 	$(VASM) -quiet -Fhunkexe -nosym -o build/disk/rthun2 src/loader.asm
 	cp build/assets.bin build/reloc.bin build/engine.bin build/low.bin build/sound?.bin build/disk/
+	python3 -I tools/icon.py build/disk/rthun2.info
 	echo rthun2 > build/disk/s/startup-sequence
