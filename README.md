@@ -21,6 +21,8 @@ binutils/gcc `m68k-linux-gnu`, Python 3 con `capstone` y `numpy`). En FS-UAE: `a
 ## Controles
 
 Joystick en el puerto 2 (segundo jugador en el 1) o teclado: cursores, Ctrl/Z disparo, Alt/X salto, 5 moneda, 1/2 inicio.
+El disparo es el botón 1 y el salto el botón 2: con un joystick de un solo botón hay que saltar con el teclado. Moneda e inicio, siempre con
+el teclado. Los dos puertos están probados en FS-UAE con joystick emulado, no con uno real.
 
 ## Cargador
 
@@ -57,10 +59,10 @@ en los 4 canales de Paula leyendo las muestras de fast RAM. Los efectos quitan u
 
   | CPU | Dibujados/s, media (mín-máx) | Pasos de lógica/s, media (mín) |
   |---|---|---|
-  | 68020 a 14 MHz | 19 (5-57) | 57 (28) |
-  | 68030 a ~30 MHz | 41 (13-60) | 60 (57) |
+  | 68020 a 14 MHz | 22 (5-56) | 58 (42) |
+  | 68030 a ~30 MHz | 43 (13-60) | 60 (55) |
 
-  En el 030, lo más lento es la fase 3 (32 de media) y lo más rápido, la 8 (55). FS-UAE no modela la caché de datos del 030.
+  En el 030, lo más lento es la fase 3 (32 de media) y lo más rápido, la 8 (53). FS-UAE no modela la caché de datos del 030.
   Opciones: `tools/play.sh KICK SALIDA --uae_cpu_model=68030 --uae_cpu_multiplier=0 --uae_cpu_frequency=27000000` (el emulador
   redondea: medido con un bucle de registros, son 30,7 MHz).
 - El cargador se ha probado en FS-UAE con la fast RAM en `$200000`, `$08000000` y `$40000000`, no en una tarjeta real.
