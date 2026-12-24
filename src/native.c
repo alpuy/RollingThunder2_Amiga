@@ -330,11 +330,22 @@ static __attribute__((noinline)) void restore(u8 b){
 /* ---------- objects ---------- */
 typedef struct { s16 x,y; u8 W,H,pri,hw; u16 a,b,bank; } Obj;      /* hw 2: 64x64 block of the rotation plane */
 static Obj obj[164]; static u16 nobj; static u8 roz_native;
+/* Big explosions cover the picture every other frame with blocks of one colour (codes 10a0-10bc) that fades: the eye
+   sees a mixture. Here the palettes are mixed half and half with that colour, which looks the same at any speed.
+   flashp: its pen, 0 when there is none. The pens of the status text stay as they are. */
+#define SOLID(e) (((e)[1]&0x3fe0)==0x10a0&&(e)[0]&0x200&&(e)[3]>>10>47)
+static u16 flashp,oflash,flashnew,flashage,textpens[BANDS]; static u8 hudnew[BANDS]; static u32 flashc;
+static void flash_scan(void){                                         /* every game frame, drawn or not; there are about 20 in a row */
+  u16 *e=SPRAM+(GFXCTL&15)*512+28,i; if(flashage<100)flashage++;
+  for(i=0;i<16;i++,e+=32) if(SOLID(e)){ flashnew=(e[3]>>4&15)<<8|(64+(e[1]>>2&7)); flashage=0; return; }
+}
+#define MIX(c) ((((c)>>1)&0x7f7f7f)+flashc)
 static __attribute__((noinline)) void collect(void){
-  u16 *e=SPRAM+(GFXCTL&15)*512,i; Obj *o=obj; nobj=0;
+  u16 *e=SPRAM+(GFXCTL&15)*512,i; Obj *o=obj; nobj=0; oflash=flashp; flashp=flashage<4?flashnew:0; if(flashp)flashc=rgb_at(flashp)>>1&0x7f7f7f;
   for(i=0;i<128;i++,e+=4){ u16 a=e[0],c3=e[3],hh=a>>10,ww=c3>>10; s16 W,H;
     if(!hh||!ww)continue;
     o->y=(s16)(0x1ff-(a&0x1ff))-0x4e + objdy; o->x=(s16)(e[2]&0x7ff)-0x49; if(o->x>1024)o->x-=2048;
+    if(SOLID(e))continue;
     W=a&0x200?ww+1:(ww+1)>>1; H=hh+1; if(W==33)W=32; if(H==33)H=32; if(W==17)W=16; if(H==17)H=16;
     if(o->y+H>512)o->y-=512; if(o->y>=224||o->y+H<=0||o->x>=288||o->x+W<=0)continue;
     o->W=W; o->H=H; o->pri=c3&7; o->a=a&0x200; o->b=e[1]; o->bank=c3>>4&15; o->hw=(W==H&&W==(a&0x200?32:16)); o++; nobj++; }
@@ -517,6 +528,7 @@ static __attribute__((noinline)) void hud(u8 b){
         for(y=0;y<8;y++)px[y]=0; if(cl)tile_planes(SL[r>>1],code,bank,px,cl);
         for(y=0;y<8;y++){ u8 k=cl?SHA[(u32)code*8+y]:0; u32 q=px[y]; d[0]=q>>24;d[38]=q>>16;d[76]=q>>8;d[114]=q; m[0]=m[38]=m[76]=m[114]=k; d+=152;m+=152; } }
     if(all||w||!hudused[r])hudver[r]=bandver[SL[r>>1]];
+    if(w||all)hudnew[r>>1]=1;
     if(w){ hudused[r]=0; for(c=0;c<36;c++)if(CLS[v[c]])hudused[r]=1; }
     if(hudused[r]){ u32 d=(u32)r*8*LINE+(psx[0]>>4)*2; blit_bob(im,mk,BUF(b)+d,19,32,psx[0]&15,0); damage(b,d,19,32); }
   }
@@ -606,9 +618,18 @@ static void native_copper(u8 b){
   M(0xffff,0xfffe)
 }
 #undef M
+static u16 text_pens(u16 band){                                         /* the pens that the text of the band uses */
+  u16 r,y,x,used=0,i; for(r=band*2;r<band*2+2;r++) if(hudused[r]) for(y=0;y<8;y++){ u16 *q=(u16*)(HUDP+(u32)r*2432+y*152);
+    for(x=0;x<19;x++,q++){ u16 m=q[608],p0=q[0],p1=q[19],p2=q[38],p3=q[57],k; if(!m)continue;
+      for(i=1;i<16;i++) if(!(used>>i&1)){ k=m&(i&1?p0:~p0)&(i&2?p1:~p1)&(i&4?p2:~p2)&(i&8?p3:~p3); if(k)used|=1<<i; } } }
+  return used;
+}
 static __attribute__((noinline)) void native_palette(u8 b){
-  u16 q,i; u32 todo=paltodo[b]; if(!todo)return; paltodo[b]=0;
-  for(q=0;q<=QHW;q++) if(todo>>SL[q]&1){ u16 *h=cop_col[b][q][0],*l=cop_col[b][q][1]; Quant *z=Q+SL[q]; for(i=1;i<=z->n;i++,h+=2,l+=2){ u32 c=rgb_at(z->rep[i]); if(c!=lastrgb[b][q][i]){ lastrgb[b][q][i]=c; *h=(c>>12&0xf00)|(c>>8&0xf0)|(c>>4&15); *l=(c>>8&0xf00)|(c>>4&0xf0)|(c&15); } } }
+  u16 q,i; u32 todo;
+  if(flashp){ for(i=0;i<BANDS;i++) if(!oflash||hudnew[i]){ textpens[i]=text_pens(i); hudnew[i]=0; } }
+  if(flashp||oflash)paltodo[0]=paltodo[1]=paltodo[2]=0xffffffff;
+  todo=paltodo[b]; if(!todo)return; paltodo[b]=0;
+  for(q=0;q<=QHW;q++) if(todo>>SL[q]&1){ u16 *h=cop_col[b][q][0],*l=cop_col[b][q][1]; Quant *z=Q+SL[q]; u16 keep=q<BANDS?textpens[q]:0; for(i=1;i<=z->n;i++,h+=2,l+=2){ u32 c=rgb_at(z->rep[i]); if(flashp&&!(keep>>i&1))c=MIX(c); if(c!=lastrgb[b][q][i]){ lastrgb[b][q][i]=c; *h=(c>>12&0xf00)|(c>>8&0xf0)|(c>>4&15); *l=(c>>8&0xf00)|(c>>4&0xf0)|(c&15); } } }
 }
 /* the fixed layer behind everything is a plain sky: one colour per band */
 static __attribute__((noinline)) void backdrop(u8 b){
@@ -616,7 +637,7 @@ static __attribute__((noinline)) void backdrop(u8 b){
   for(i=0;i<BANDS;i++){ u16 *v=VRAM+0x4008+i*72; u16 r=0,g=0,l=0,n=0; u32 c;
     for(k=0;k<4;k++){ u16 t=v[4+k*9+(k&1)*36]; if(t!=code[i][k]||nframe==1){ u16 y=k*2+1; code[i][k]=t; pen[i][k]=SHA[(u32)t*8+y]&0x10?chrof(t)[y*8+3]|0x100:0; } if(pen[i][k]){ c=rgb_at(bk|(pen[i][k]&255)); r+=c>>16&255; g+=c>>8&255; l+=c&255; n++; } }
     if(n==4&&!sky){ r>>=2;g>>=2;l>>=2; } else r=g=l=0;
-    c=(u32)r<<16|(u32)g<<8|l; if(c!=last[b][i]||nframe<4){ last[b][i]=c; *cop_bg[b][i][0]=(c>>12&0xf00)|(c>>8&0xf0)|(c>>4&15); *cop_bg[b][i][1]=(c>>8&0xf00)|(c>>4&0xf0)|(c&15); } }
+    c=(u32)r<<16|(u32)g<<8|l; if(flashp)c=MIX(c); if(c!=last[b][i]||nframe<4){ last[b][i]=c; *cop_bg[b][i][0]=(c>>12&0xf00)|(c>>8&0xf0)|(c>>4&15); *cop_bg[b][i][1]=(c>>8&0xf00)|(c>>4&0xf0)|(c&15); } }
 }
 static void native_scroll(u8 b){
   u16 i,con=0; for(i=0;i<2;i++){ u16 sx=psx[i],d=(32-sx)&31; u32 a=i&&three?COMP(b)+4:(i?backp:BUF(b))+((sx-32+d)>>3); u16 *p=cop_ptr[b]+i*4,k; con|=(i?(d&15)<<4|(d&16)<<10:(d&15)|(d&16)<<6);
