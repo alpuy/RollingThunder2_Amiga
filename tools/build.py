@@ -79,7 +79,8 @@ def patch_master(d,hooks):
     p.put(0x423a,'46fc2300','46fc2000')
     p.put(0x4258,'4a7900100002',j('4ef9','hook_frame'))                 # wait for vblank -> engine
     p.put(0x72d2,'4a7900409002',j('4eb9','hook_slave'))                 # wait for slave map loader
-    p.put(0x4812,'43f9004d0000',j('4eb9','hook_roz'))                   # ROZ map changes
+    p.put(0x4812,'43f9004d0000',j('4ef9','hook_roz'))                   # picture into the ROZ map, as a whole
+    p.put(0x4ac2,'4df9001001b2',j('4ef9','hook_objects'))               # loop over the objects
     assert p.L(0x4638)==0x1e6000;p.long(0x4638,0x4f1066)                 # watchdog in a piece the trace does not reach
     p.ptr(*range(0x400,0x430,8),*range(0x6070,0x607c,4))
     for a in(0x1dbc,0x1dd4,0x1de8):p.ptr(a,a+4,a+8)
@@ -108,6 +109,7 @@ def patch_slave(d,hooks):
     p.put(0x6cc,'7e0233c0004f1066','4ef9%08x4e71'%hooks['hook_pal'])   # palette upload
     p.put(0x1206,'44413441346a1212','4ef9%08x4e71'%hooks['hook_sndcmd'])   # table read through a low ROM address
     p.put(0xdfe,'21c01000','4e714e71')                                  # stray write to ROM
+    p.put(0xe5c,'4a98660850485357','4ef9%08x4e71'%hooks['hook_sprites'])   # skips empty places of the sprite list
     p.put(0x47a,'46fc2300','4e754e71')                                  # init returns
     p.put(0x498,'60e4','4e75')                                          # main body returns
     return p

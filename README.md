@@ -52,6 +52,10 @@ del juego, de sus instrucciones y tablas. Para probarla, `FBASE=40080000` en el 
   objetos (`behind`, `over`). Cuando el plano de rotación va al fondo (sala de control de la fase 4) hace de capa 0 (`plane_map`).
 - `src/engine.c`, intro, título y escenas con rotación o zoom de plano: dibujado por CPU a 256 colores.
 
+- `src/start.S`, tres bucles del programa original reescritos con el mismo resultado, porque gastaban una quinta parte del 68020 a
+  14 MHz: copia de dibujos al mapa del plano (`hook_roz`), recorrido de los 128 objetos (`hook_objects`) y de la lista de sprites
+  (`hook_sprites`).
+
 ## Sonido
 
 El 6809, el YM2151 y el C140 no se emulan. `tools/snd.sh` registra en MAME qué hace el programa de sonido con cada comando,
@@ -72,7 +76,8 @@ en los 4 canales de Paula leyendo las muestras de fast RAM. Los efectos quitan u
   | 68020 a 14 MHz | 23 (5-50) | 58 (39) |
   | 68030 a ~30 MHz | 45 (19-50) | 60 (58) |
 
-  Lo más lento es el camión de la fase 1: en el banco, unos 24 con el 030 y 7-9 con el 020. FS-UAE no modela la caché de datos del 030.
+  (Medido antes de sustituir los bucles de abajo.) Lo más lento es el camión de la fase 1: en el banco, unos 31 con el 030 y 12 con
+  el 020; en la sala de control de la fase 4, 38 y 17. FS-UAE no modela la caché de datos del 030.
   Opciones: `tools/play.sh KICK SALIDA --uae_cpu_model=68030 --uae_cpu_multiplier=0 --uae_cpu_frequency=27000000` (el emulador
   redondea: medido con un bucle de registros, son 30,7 MHz).
 - El cargador se ha probado en FS-UAE con la fast RAM en `$200000`, `$08000000` y `$40000000`, no en una tarjeta real.

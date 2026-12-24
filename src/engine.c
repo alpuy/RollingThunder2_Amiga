@@ -302,7 +302,7 @@ void vblank_int(void){                                          /* vertical blan
 }
 void audio_int(void){ CUST(0x9c)=0x780; }
 void slave_main(void){ call_sub(F(0x240486),F(0x26fff0)); }
-void engine_boot(void){ call_sub(F(0x240406),F(0x26fff0)); DPRAM(0x3a)=0xa6; }
+void engine_boot(void){ blank_table(); call_sub(F(0x240406),F(0x26fff0)); DPRAM(0x3a)=0xa6; }
 static void game_tick(u32 msp){
   read_input();
   call_isr(0x4276,msp);                                       /* also latches GFXCTL and ROZCTL, both one step late */
