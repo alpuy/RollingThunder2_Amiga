@@ -865,7 +865,7 @@ static __attribute__((noinline,optimize("Os"))) void native_palette(void){      
     for(i=1;i<=z->n;i++,h++,l++){ u32 c=rgb_at(realpen(z->rep[i])); u16 a,d; if(flashp&&!(keep>>i&1))c=MIX(c); a=HI(c); d=LO(c); if(a!=*h||d!=*l){ *h=a; *l=d; ch=1; } } palver[q]+=ch; }
 }
 static __attribute__((noinline)) void show_copper(u8 b){              /* the list for this picture: made again when the lines change */
-  static u32 key[3],bgs[3][BANDS]; static u8 seen[3]; u32 k=(u32)ypos[0]<<16|ypos[1]<<2|flat<<1|bgused; u16 i,h,q; u8 same=seen[b]&&key[b]==k&&nframe>3;
+  static u32 key[3],bgs[3][BANDS]; static u8 seen[3]; u32 k=(u32)ypos[0]<<16|(u16)hz60<<12|ypos[1]<<2|flat<<1|bgused; u16 i,h,q; u8 same=seen[b]&&key[b]==k&&nframe>3;
   for(i=0;i<14;i++) if(bgs[b][i]!=bgrgb[i]){ bgs[b][i]=bgrgb[i]; same=0; }
   if(!same){ for(i=0;i<=QHW;i++)cop_col[b][i][0]=0; native_copper(b); key[b]=k; seen[b]=1; }
   else for(q=0;q<=QHW;q++) if(lver[b][q]!=palver[q]&&cop_col[b][q][0]){ lver[b][q]=palver[q]; for(h=0;h<2;h++){ u16 *d=cop_col[b][q][h],*s=palw[q][h]; for(i=0;i<15;i++,d+=2)*d=*s++; } }

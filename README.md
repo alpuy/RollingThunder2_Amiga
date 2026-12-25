@@ -49,7 +49,9 @@ dice en una ventana y vuelve al Workbench. Desde el Shell: `cd` a la carpeta y `
   El camión se guarda convertido en una lámina continua (`sheet_*`): copia directa donde es macizo y con máscara en los bordes.
   Triple búfer: una imagen en pantalla, otra terminada en espera y otra dibujándose, así no se espera al barrido.
   Pantalla a 50 Hz (PAL) y juego a sus 60 pasos por segundo, contados por un temporizador del CIA-B (`int6`); así una de cada cinco
-  imágenes avanza dos pasos. `make DEF=-DHZ60` da pantalla a 60 Hz.
+  imágenes avanza dos pasos. Teclas (`display_keys`): F1, todas las imágenes que se pueda
+  (al arrancar); F2, ritmo estable, una imagen cada dos refrescos (25 por segundo, 30 a 60 Hz); F3, pantalla a 50 Hz; F4, a 60 Hz,
+  donde cada refresco es un paso del juego. `make DEF="-DHZ60 -DSTEADY"` arranca directamente así.
   Las grandes explosiones, que en el arcade tapan la pantalla un cuadro sí y otro no, se hacen mezclando las paletas a la mitad.
   Prioridades, como en la placa: entre los objetos gana el último de la lista, y después una capa los tapa si su prioridad es mayor.
   Como los sprites por hardware van delante de todo, se les recorta lo que quede detrás de casillas, marcador, camión u otros
@@ -97,6 +99,8 @@ en los 4 canales de Paula leyendo las muestras de fast RAM. Los efectos quitan u
   Lo más lento es el camión de la fase 1: en los peores momentos, 6-8 con el 020. FS-UAE no modela la caché de datos del 030.
   Opciones: `tools/play.sh KICK SALIDA --uae_cpu_model=68030 --uae_cpu_multiplier=0 --uae_cpu_frequency=27000000` (el emulador
   redondea: medido con un bucle de registros, son 30,7 MHz).
+- Ritmo estable (F2) en el banco con el 030, parte del tiempo clavada a 25: fases 1, 5 y 8 100 %, fase 2 96-98 %, puertas de la 4 85 %,
+  ascensor de la 7 84 %; el resto son imágenes que tardan más de dos refrescos. Con el 020, 52-75 %.
 - El cargador se ha probado en FS-UAE con la fast RAM en `$200000`, `$08000000` y `$40000000`, no en una tarjeta real.
 - Música y efectos: todos convertidos. Comprobados en FS-UAE solo los del principio de la fase 1.
 - Pruebas: `tools/bench.sh` (banco en PC con Musashi), `tools/play.sh` (FS-UAE), `make DEF=-DMETER` + `tools/meter.py` (velocidad).

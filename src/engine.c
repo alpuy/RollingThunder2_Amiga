@@ -235,12 +235,10 @@ static void convert(u32 scr,u8 which){
   { u8 *t=chunky; chunky=chprev; chprev=t; }
 }
 static u16 *cop_bpl;
-/* The display runs at 50 Hz (PAL) and the game at its 60 steps per second, counted by a CIA timer. -DHZ60: 60 Hz display */
-#ifdef HZ60
-#define YTOP 0x20
-#else
-#define YTOP 0x3c
-#endif
+/* The display runs at 50 Hz (PAL) and the game at its 60 steps per second, counted by a CIA timer. With hz60 each picture of
+   the display is a step. steady: a new picture every two of the display (25 or 30 per second), not as many as possible */
+static u8 hz60,steady;
+#define YTOP (hz60?0x20:0x3c)
 static void make_copper(void){
   u16 *c=COPPER,i;
 #define M(r,v) *c++=(r); *c++=(v);
@@ -294,10 +292,8 @@ static __attribute__((noinline,optimize("Os"))) void read_input(void){
 volatile u32 ticks; static u32 done; u32 frames_drawn;
 void vblank_int(void){                                          /* vertical blank, or a game tick (int6 asks for it with the copper's interrupt) */
   u16 r=CUST(0x1e)&0x30; CUST(0x9c)=r;
-#ifdef HZ60
-  if(r&0x20){ ticks++; r|=0x10; }
-#endif
-  if(r&0x20){ if(flip_pending&&(flip_ready||!blq_on)){ disp=show; if(native){ CUSTL(0x80)=(u32)NCOP(show); CUST(0x96)=0x8020; } else { set_screen(show); write_palette(); CUSTL(0x80)=(u32)COPPER; CUST(0x96)=0x0020; } CUST(0x88)=0; flip_pending=0; } }
+  static u8 vbs; if(r&0x20){ if(hz60){ ticks++; r|=0x10; } if(vbs<2)vbs++; }
+  if(r&0x20){ if(flip_pending&&vbs>steady&&(flip_ready||!blq_on)){ vbs=0; disp=show; if(native){ CUSTL(0x80)=(u32)NCOP(show); CUST(0x96)=0x8020; } else { set_screen(show); write_palette(); CUSTL(0x80)=(u32)COPPER; CUST(0x96)=0x0020; } CUST(0x88)=0; flip_pending=0; } }
   if(r&0x10) sound_tick();
 }
 void audio_int(void){ CUST(0x9c)=0x780; }
@@ -311,15 +307,22 @@ static void game_tick(u32 msp){
 extern u32 mastersp;
 void __attribute__((noinline)) idle_tick(void){ while((s32)(ticks-done)<0); }
 void __attribute__((noinline)) idle_flip(void){ while(flip_pending); }
+static void set_hz(void){
+  if(hz60){ CUST(0x1dc)=0; CUST(0x9a)=0x2000; } else { CUST(0x1dc)=0x20; CUST(0x9a)=0xa000; }
+}
+static __attribute__((noinline,optimize("Os"))) void display_keys(void){       /* F1 all the pictures it can, F2 25/30 steady, F3 50 Hz, F4 60 Hz */
+  u8 z=keys[0x52]?0:keys[0x53]?1:hz60; if(keys[0x50])steady=0; if(keys[0x51])steady=1;
+  if(z!=hz60){ idle_flip(); hz60=z; if(native)native_leave(); else { make_copper(); set_screen(show); } set_hz(); }
+}
 __attribute__((optimize("Os"))) void engine_frame(void){
   if(W16(F(0x260002))) slave_main();
   flash_scan();
 #ifdef STAGE                                                           /* test builds: start at stage STAGE (0-7), checkpoint CHECKP */
   { static u8 set; if(W16(0x1001b2)==0x18&&W16(0x1001be)<=2&&!set&&W16(0x100000)){ *(volatile u16*)0x1001c0=STAGE; *(volatile u16*)0x1001ca=CHECKP*4; } }
 #endif
-  static u8 skipped;
-  if((s32)(ticks-done)<=1 || ++skipped>9){                 /* on time, or too many game steps without a picture */
-    skipped=0;
+  static u8 skipped,due; s32 late=ticks-done; display_keys(); due+=5+hz60;              /* due: 12 for each picture of the steady rate */
+  if((steady?late<=2&&due>=12:late<=1) || ++skipped>9){                 /* on time, or too many game steps without a picture */
+    skipped=0; due=due<12?0:due<24?due-12:11;
     if(native_setup()){
       if(!native) native_enter();
       for(back=0;back==show||back==disp;back++);               /* three pictures: one shown, one waiting, one being drawn */
@@ -338,17 +341,18 @@ __attribute__((optimize("Os"))) void engine_frame(void){
   game_tick(mastersp);
 }
 void engine_init(void){
+#ifdef HZ60
+  hz60=1;
+#endif
+#ifdef STEADY
+  steady=1;
+#endif
   sound_init();
   u32 *p=(u32*)SCR(0),n=2*0x12000/4; while(n--)*p++=0;
   { u8 *q=(u8*)chg; u16 k=sizeof chg; while(k--)*q++=1; p=(u32*)F(0x9a8000); n=0x28000/4; while(n--)*p++=0; }
   flush_colors(); make_copper(); set_screen(0); ncol=1; roz_dirty=1;
   CUST(0x106)=0x0c00; CUST(0x180)=0; CUST(0x106)=0x0e00; CUST(0x180)=0; CUST(0x106)=0x0c00;
-#ifdef HZ60
-  CUST(0x1dc)=0;
-#else
-  CUST(0x1dc)=0x20;
   *(volatile u8*)0xbfdf00=0; *(volatile u8*)0xbfd600=11822&255; *(volatile u8*)0xbfd700=11822>>8; *(volatile u8*)0xbfdd00=0x82; *(volatile u8*)0xbfdf00=0x11;   /* CIA-B timer B: 709379/11823 = 60 Hz */
-#endif
   CUSTL(0x80)=(u32)COPPER; CUST(0x88)=0; CUST(0x96)=0x83c0;
-  *(volatile u8*)0xbfe201=3; *(volatile u8*)0xbfed01=0x88; CUST(0x9a)=0xe038;
+  *(volatile u8*)0xbfe201=3; *(volatile u8*)0xbfed01=0x88; CUST(0x9a)=0xe038; set_hz();
 }
