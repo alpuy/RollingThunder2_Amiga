@@ -63,6 +63,8 @@ dice en una ventana y vuelve al Workbench. Desde el Shell: `cd` a la carpeta y `
 - Colores (`choose` en `src/native.c`): cambiar los 15 de una franja obliga a redibujarla entera, así que los nuevos solo se usan
   si mejoran el error total más de un 25 % o si alguno de los actuales queda claramente mal (`GAIN`, `MOK`, `WOK`).
   El juego cambia colores sin avisar al motor (al perder una vida), así que cada imagen se repasa alguna franja (`stale`).
+- Plano que no sigue al mapa en vertical (ascensor de la fase 7): cruza las franjas de color todo el tiempo, así que se le eligen
+  8 colores (`NFIX`, `plane_moves`) que ocupan el mismo sitio en todas y lo ya convertido vale en cualquiera.
 - Peleas: las posturas nuevas se convierten de 4 en 4 píxeles (`hw_strip`), las piezas que no se pisan se juntan sin leer lo que
   hay debajo (`compose_or`), un bloque recortado que no cambia no se rehace (suma en `hw_sprites`), los recortes del decorado fijo
   se guardan entre imágenes (`cut_find`) y los objetos con zoom usan `zoom_row`.
@@ -91,6 +93,7 @@ en los 4 canales de Paula leyendo las muestras de fast RAM. Los efectos quitan u
   | 68020 a 14 MHz | 32 (7-50) | 58 (35) |
   | 68030 a ~30 MHz | 45 (23-50) | 60 (57) |
 
+  Ascensor de la fase 7 con el 030 (no entra en la tabla): de unos 11 a 16-18 dibujados/s mientras sube.
   Lo más lento es el camión de la fase 1: en los peores momentos, 6-8 con el 020. FS-UAE no modela la caché de datos del 030.
   Opciones: `tools/play.sh KICK SALIDA --uae_cpu_model=68030 --uae_cpu_multiplier=0 --uae_cpu_frequency=27000000` (el emulador
   redondea: medido con un bucle de registros, son 30,7 MHz).

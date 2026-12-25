@@ -45,17 +45,24 @@ static const u32 compp[3]={0x110000,0x153000,0x160000};                /* 44 byt
 
 u8 *pal_target[32]; volatile u8 pal_dirty;                            /* set by hook_pal */
 typedef struct { u16 rep[16]; u32 rgb[16]; u8 n,flag; u16 cool,runs; u32 tol; } Quant;
-static Quant Q[BANDS*2+1];                                            /* front bands, back bands, hardware sprites */
+static Quant Q[BANDS*2+2];                                            /* front bands, back bands, hardware sprites */
 #define QHW (BANDS*2)
+/* A plane that stays put while the map goes up or down behind it (the lift) crosses the bands of colours all the time. Then
+   its colours are chosen once, NFIX of them, and take the same places in every band: what is converted stays good. */
+#define QPL (QHW+1)
+#ifndef NFIX
+#define NFIX 8
+#endif
+static u8 fixpl; static u16 fixband,fixver; static u32 fixtab[256];      /* in use; bands that have them; version; pen -> plane bits */
 typedef struct { u16 off,w,h; } Rect;                                 /* off: byte offset / 2 */
 #define dmg ((Rect(*)[400])F(0x9f8000))
  static u16 ndmg[3]; static u8 dmgfull[3];
 static u8 native; static u8 pfl[3][4],npfl[3]; static s16 psx[3];     /* layers of each playfield, bottom first; 2 = far part of the back one */
 static u8 masks,sky,newset;                 /* masks: the back playfield has more than one part, so each needs its mask */
 static u16 skyshadow[28*36];
-static u8 palchg[BANDS*2+1];              /* slots with new colours */
+static u8 palchg[BANDS*2+2];              /* slots with new colours */
 static u16 hwver; static u16 nframe;
-static u8 qver[BANDS*2+1],fine[3];                                    /* fine: lines of the first map row above the screen */
+static u8 qver[BANDS*2+2],fine[3];                                    /* fine: lines of the first map row above the screen */
 #define TTG ((u32*)F(0x9a8000))                                          /* converted tiles (in the CPU renderer's buffers) */
 #define TDT F(0x9ac000)
 static u16 bandver[BANDS],bvgen;
@@ -89,7 +96,7 @@ const u32 spread[16]={0,0x01000000,0x00010000,0x01010000,0x00000100,0x01000100,0
   1,0x01000001,0x00010001,0x01010001,0x00000101,0x01000101,0x00010101,0x01010101};
 #define NOPEN 0x10                                                      /* in HWT: no colour yet, see hw_strip */
 static void set_map(u16 q,u16 p,u8 s){
-  if(q==QHW) HWT[p]=spread[s];
+  if(q==QHW) HWT[p]=spread[s]; else if(q==QPL)fixtab[(u8)p]=spread[s];
   else if(p&0x1000) TB(q>=BANDS,q>=BANDS?q-BANDS:q)[p&0x7ff]=spread[s];
   else BOBT(q)[p]=s;
 }
@@ -105,7 +112,7 @@ static u8 map_pen(u16 q,u16 p){                                       /* first u
 /* choose the 15 colours of a band again from pen counts */
 #define hist ((u16*)F(0x99a000))
 static u16 plist[1024]; static u16 npl;
-static inline void count_tile(u16 p,u8 *g,u8 *m,u16 x,u16 dx,u16 w,u8 solid){   /* pens of a tile at every dx-th pixel */
+static __attribute__((noinline)) void count_tile(u16 p,u8 *g,u8 *m,u16 x,u16 dx,u16 w,u8 solid){   /* pens of a tile at every dx-th pixel */
   u16 *h=hist+p; for(;x<64;x+=dx) if(solid||m[x>>3]<<(x&7)&0x80){ u8 c=g[x]; if(!h[c]){ if(npl>=1024)return; plist[npl++]=p|c; } h[c]+=w; } }
 static inline void count(u16 p,u16 w){ if(!hist[p]){ if(npl>=1024)return; plist[npl++]=p; } hist[p]+=w; }
 typedef struct { u32 rgb,d,err; u16 w,c; } Pen;
@@ -134,12 +141,13 @@ static __attribute__((noinline,optimize("Os"))) u8 choose(u16 q,u8 must){ static
   if(!must){ stale(q); u16 *x=(u16*)&old,*y=(u16*)z; for(i=0;i<sizeof(Quant)/2;i++)*x++=*y++;
     for(i=0;i<n;i++){ u8 m=getmap(q,plist[i]); u32 e; if(m)e=dist(pen[i].rgb,z->rgb[m]); else nearest(z,pen[i].rgb,&e); if(e>wo)wo=e; if(e>60000)e=60000; e*=pen[i].w; eo+=e; if(e>mo)mo=e; } }
   best=60000; z->n=0;
-  for(k=1;k<16&&n;k++){ u32 c; if(best<160)break; c=pen[b].rgb; z->rep[k]=plist[b]; z->rgb[k]=c; z->n=k; b=pick(pen,n,c,sqr,k); best=pickerr; }
+  { u8 fix=q<BANDS&&fixpl?Q[QPL].n:0,top=q==QPL?NFIX+1:16;
+  for(k=1;k<top&&(n||k<=fix);k++){ u32 c; u16 rp; if(k<=fix){ rp=Q[QPL].rep[k]; c=target_rgb(rp); } else { if(best<160)break; c=pen[b].rgb; rp=plist[b]; } z->rep[k]=rp; z->rgb[k]=c; z->n=k; if(!n)continue; b=pick(pen,n,c,sqr,k); best=pickerr; } }
   if(!must&&old.n){ u32 wn=WOK; for(i=0;i<n;i++){ u32 e=pen[i].d; if(e+WOK>wn)wn=e+WOK; en+=(e>60000?60000:e)*pen[i].w; }
     if(eo<=en+(en*GAIN>>2)&&mo*4<=best*MOK+2000&&wo<=wn){ u16 *x=(u16*)z,*y=(u16*)&old; for(i=0;i<sizeof(Quant)/2;i++)*x++=*y++;
       npl=0; z->flag=0; z->cool=8<<z->runs; if(z->runs<3)z->runs++; if(wo>z->tol)z->tol=wo; return 0; } }
-  if(q==QHW){ fill8(HWT,NOPEN,512); hwver++; }
-  else { fill8(TB(q>=BANDS,q>=BANDS?q-BANDS:q),0,256); if(q<BANDS){ fill8((u32*)BOBT(q),0,128); bandver[q]=++bvgen; } }
+  if(q==QHW){ fill8(HWT,NOPEN,512); hwver++; } else if(q==QPL)fill8(fixtab,0,32);
+  else { fill8(TB(q>=BANDS,q>=BANDS?q-BANDS:q),0,256); if(q<BANDS){ fill8((u32*)BOBT(q),0,128); bandver[q]=++bvgen; fixband&=~(1<<q); if(fixpl)fixband|=1<<q; } }
   for(i=0,z0=pen;i<n;i++,z0++){ set_map(q,plist[i],z0->c); if(z0->d>worst)worst=z0->d; }
   if(!++qver[q])fill8(TTG,0xffffffff,512);
   npl=0; z->tol=worst+(worst>>1); z->flag=0; z->cool=8<<z->runs; if(z->runs<3)z->runs++; palchg[q]=1; return 1;
@@ -546,14 +554,17 @@ static Bob bobs[NSM+NLG];
 #define RZN 1024
 #define rzc ((u32(*)[8])F(0x410000))
 #define rztag ((u32(*)[2])F(0x418000))
+static u8 same_everywhere(s16 y){ return fixpl&&fixband>>SLOT(y)&1&&fixband>>SLOT(y+7)&1; }       /* a row of cells */
 static __attribute__((noinline)) void roz_conv(u16 code,u32 *d,u16 j,u16 j1,s16 y){        /* rows j..j1-1 (at least) of a cell at screen line y */
-  u16 l=ypos[0]+y,q=l>>4&(BANDS-1),cut=16-(l&15),bank=planebk&7; for(;;){ u32 *t=TB(0,q)+(bank<<8); u16 k=j;
+  u16 l=ypos[0]+y,q=l>>4&(BANDS-1),cut=16-(l&15),bank=planebk&7;
+  if(same_everywhere(y)){ u8 *g=ROZ+((u32)code<<6); u16 k=j; u32 e; while((k=tile_conv(g,fixtab,d,SHA+((u32)code+0x2000)*8,k))<8) for(l=0;l<64;l++) if(g[l]!=255&&!fixtab[g[l]]){ u16 p=0x1000|bank<<8|g[l]; set_map(QPL,p,nearest(Q+QPL,target_rgb(p),&e)); } return; }
+  for(;;){ u32 *t=TB(0,q)+(bank<<8); u16 k=j;
     while((k=tile_conv(ROZ+((u32)code<<6),t,d,SHA+((u32)code+0x2000)*8,k))<8)map_tile(q,code|0x2000,bank,t);
     if(cut>=j1)return; q=(q+1)&(BANDS-1); if(cut>j)j=cut; cut=99; }
 }
 #define PHASE(l) (((l)&15)>8?(l)&15:0)                                    /* a cell that lies in one band is the same anywhere in it */
 static u32 *roz_cell(u16 code,s16 y,u16 ver){                   /* a cell at screen line y, from the cache */
-  u16 l=ypos[0]+y,h=(code^PHASE(l)<<5)&(RZN-1); u32 p=PHASE(l),t0=(u32)code<<16|p<<8|planebk|0x80;
+  u16 l=ypos[0]+y,h; if(same_everywhere(y)){ l=0; ver=fixver; } h=(code^PHASE(l)<<5)&(RZN-1); u32 p=PHASE(l),t0=(u32)code<<16|p<<8|planebk|0x80;
   if(roz_blank[code])return (u32*)no_tile;
   if(rztag[h][0]!=t0||rztag[h][1]!=ver){ rztag[h][0]=t0; rztag[h][1]=ver; roz_conv(code,rzc[h],0,8,y); }
   return rzc[h];
@@ -591,7 +602,7 @@ static __attribute__((noinline)) void sheet_update(void){              /* nothin
   static u32 out[2]={0xfffefffe,0xfffefffe}; s16 w0=(rozu>>4)-1,w1=(rozu+287)>>4,w,cv; u8 wrap=((u16*)ROZCTL)[7]==0x4400; u16 i;
   if(!sheeton){ sheeton=1; for(i=0;i<32;i++){ shrow[i]=0xffff; for(w=0;w<64;w++)shop[i][w]=1; } for(i=NSM+SHSLOTS;i<NSM+NLG;i++)bobs[i].k1=0xffffffff; }
   for(cv=rozv>>3;cv<=(rozv+223)>>3;cv++){ u16 rr=cv&31,ver; s16 y=cv*8-rozv; u32 *k=shc[rr],*m=(u32*)(ROZRAM+(u32)(cv&255)*256); u8 *op=shop[rr],in=wrap||(cv>=0&&cv<256);
-    ver=(bandver[SLOT(y)]+bandver[SLOT(y+7)]*3)*16+PHASE(ypos[0]+y); if(shrow[rr]!=(u16)cv||shver[rr]!=ver){ shrow[rr]=cv; shver[rr]=ver; for(i=0;i<32;i++)k[i]=0xffffffff; }
+    ver=(bandver[SLOT(y)]+bandver[SLOT(y+7)]*3)*16+PHASE(ypos[0]+y); if(same_everywhere(y))ver=fixver; if(shrow[rr]!=(u16)cv||shver[rr]!=ver){ shrow[rr]=cv; shver[rr]=ver; for(i=0;i<32;i++)k[i]=0xffffffff; }
     for(w=w0&~1;w<=w1;w+=2){ if(in&&(u16)w<128){ s16 n=32-(w&31),e; if(n>w1+1-w)n=w1+2-w&~1; if(n>128-w)n=128-w; e=first_diff(m+w,k+(w&31),n); if(e>=n){ w+=n-2; continue; } w+=e&~1; } u16 p=w&31,c,n,last=0xffff; u32 *v=in&&(wrap||(w>=0&&w<128))?m+(w&127):out,*b[4],px[4][8]; u8 *d,z[4],o0,o1,was;      /* 4 cells at a time */
       if(v[0]==k[p]&&v[1]==k[p+1])continue;
       k[p]=v[0]; k[p+1]=v[1]; was=op[p]&op[p+1]; for(c=0;c<4;c++)z[c]=v==out?0:roz_class(((u16*)v)[c]);
@@ -738,7 +749,11 @@ static __attribute__((noinline)) void hud(u8 b){
 
 /* ---------- choosing colours again when a band lost too much ---------- */
 static s16 band_y(u16 q){ u8 pf=q>=BANDS; s16 y; if(pf&&flat)return 0; y=(bandmap[pf][q&(BANDS-1)]*16-ypos[pf]+16&511)-16; return y; }     /* screen line where it starts; 224 or more: out of sight */
-static __attribute__((noinline)) void count_band(u16 q,u16 step){                        /* pens on the screen in the band of slot q */
+static __attribute__((noinline,optimize("Os"))) void plane_pens(s16 sy,u16 h){                /* pens of the plane in h lines from sy on */
+  u16 r,x; u8 wrap=((u16*)ROZCTL)[7]==0x4400; for(r=0;r<h;r+=2){ s16 l=rozv+sy+r,w=rozu>>3,v0=w,w1=w+36; u16 *m; if(!wrap){ if(roza0<w)w=roza0; if(roza1>w1)w1=roza1; } if(!wrap&&(l<0||l>2047))continue; m=ROZRAM+(u32)(l>>3&255)*256;
+          for(;w<=w1;w++){ u16 t,bk; u8 *g; if(!wrap&&(w<0||w>255))continue; if((w<v0||w>v0+36)&&((w*2+r)&7))continue;       /* less of what is still to come */ t=m[w&255]&0x1fff; if(roz_blank[t])continue; g=ROZ+((u32)t<<6)+(l&7)*8; bk=0x1000|(planebk&7)<<8; for(x=r>>1&1;x<8;x+=2)if(g[x]!=255)count(bk|g[x],1); } }
+}
+static __attribute__((noinline,optimize("Os"))) void count_band(u16 q,u16 step){                        /* pens on the screen in the band of slot q */
   u16 i; { u8 pf=q>=BANDS; u16 mb=bandmap[pf][q&(BANDS-1)],r,c,x; s16 sy=band_y(q); u8 all=pf&&flat;
     { u8 g; for(g=pf;g<(pf?3:1);g++) for(i=0;i<npfl[g];i++){ u16 l=pfl[g][i],bk=lbank[l],l0=(all?ypos[1]:mb*16)+(g==2?fardy:0),my=l0>>3,n=all?29:l0&7?3:2;
       for(r=0;r<n;r++) for(c=step>1?r&1:0;c<38;c+=step>1?2:1){ u16 code=lmap[l][((my+r)&63)*64+(((psx[g]>>3)+c)&63)]; u8 z=CLS[code]; if(z)count_tile(0x1000|bk<<8,chrof(code),SHA+(u32)code*8,c&3,7,2,z==1); } } }
@@ -748,8 +763,7 @@ static __attribute__((noinline)) void count_band(u16 q,u16 step){               
         for(c=0;c<(r1-r0+1)*36;c+=step) if(CLS[v[c]])count_tile(0x1000|bk<<8,chrof(v[c]),SHA+(u32)v[c]*8,c&3,7,2,0); }
       if(!pf){ u16 *v,bk=TCTL[29]&7; if(vmove){ r0=r0<2?0:r0-2; r1=r1>25?27:r1+2; } v=VRAM+0x4408+r0*36;             /* the text next to it will soon be over it */
         for(c=0;c<(r1-r0+1)*36;c++) if(CLS[v[c]])count_tile(0x1000|bk<<8,chrof(v[c]),SHA+(u32)v[c]*8,c&1,3,6,0);
-        if(roz_native){ u8 wrap=((u16*)ROZCTL)[7]==0x4400; for(r=0;r<16;r+=2){ s16 l=rozv+sy+r,w=rozu>>3,v0=w,w1=w+36; u16 *m; if(!wrap){ if(roza0<w)w=roza0; if(roza1>w1)w1=roza1; } if(!wrap&&(l<0||l>2047))continue; m=ROZRAM+(u32)(l>>3&255)*256;
-          for(;w<=w1;w++){ u16 t,bk; u8 *g; if(!wrap&&(w<0||w>255))continue; if((w<v0||w>v0+36)&&((w*2+r)&7))continue;       /* less of what is still to come */ t=m[w&255]&0x1fff; if(roz_blank[t])continue; g=ROZ+((u32)t<<6)+(l&7)*8; bk=0x1000|(planebk&7)<<8; for(x=r>>1&1;x<8;x+=2)if(g[x]!=255)count(bk|g[x],1); } } }
+        if(roz_native&&!fixpl)plane_pens(sy,16);
         for(i=0;i<nobj;i++){ Obj *o=obj+i;
           if(!o->hw&&o->y<sy+16&&o->y+o->H>sy){ u8 *g=objsrc(o); u16 z=o->a?32:16; for(r=0;r<z;r+=2)for(x=r>>1&1;x<z;x+=2){ u8 cc=g[r*32+x]; if(cc!=255)count(o->bank<<8|cc,1); } } } } }
     }
@@ -774,6 +788,10 @@ static __attribute__((noinline,optimize("Os"))) void recolour(u8 newb){         
   todo=q+1;
 }
 
+static __attribute__((noinline,optimize("Os"))) void plane_moves(void){       /* against the map, up or down? */
+  static s16 was; static u8 n; s16 d=rozv-ypos[0]; if(!sheet||nframe<2){ fixpl=n=0; fixband=0; } else if(d!=was&&!fixpl&&++n>3){
+    while(npl)hist[plist[--npl]]=0; todo=0; plane_pens(0,224); choose(QPL,1); fixpl=1; fixver=++bvgen|0x8000; } was=d;
+}
 static u8 new_bands(void){                                             /* bands of the map that come in need colours */
   u8 pf,n=0; u16 i; for(pf=0;pf<2;pf++) for(i=0;i<(ypos[pf]&15?15:14);i++){ u16 mb=((ypos[pf]>>4)+i)&31,q=mb&(BANDS-1); if(bandmap[pf][q]==mb)continue;
     bandmap[pf][q]=mb; if(pf&&flat){ if(!flatnew)continue; flatnew=0; q=0; } q+=pf?BANDS:0; if(todo){ todo=0; while(npl)hist[plist[--npl]]=0; }      /* that count is for another slot: later */
@@ -972,7 +990,7 @@ static void render_native(u8 b){
 #ifdef DBG
   dbg[0]=dbg[1]=dbg[2]=0; dbg[3]=full[0]<<12|full[1]<<8|same0<<4|(ypos[0]&15);
 #endif
-  collect(); pack(); see(); recolour(new_bands());
+  collect(); plane_moves(); pack(); see(); recolour(new_bands());
   window(1,newset); window(0,newset&&!front0); window(2,newset); newset=0; blit_wait(); if(sheet)sheet_update(); update_cells(1);
   update_cells(2); merge_back(b);
 #ifdef CHECK

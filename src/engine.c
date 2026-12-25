@@ -179,7 +179,7 @@ static void draw_roz(void){
 /* ---------- sprites ---------- */
 static u8 shaded(u8 i){ u16 p; if(shade[i])return shade[i]; p=owner[i]; if((p&0x1800)!=0x1000)return i;
   p|=0x800; { u8 k=remap[p>>8][p&255]; if(!k)k=alloc_color(p); return shade[i]=k; } }
-static void draw_sprite(u16 *e){
+static __attribute__((noinline,optimize("Os"))) void draw_sprite(u16 *e){
   u16 a=e[0],b=e[1],c3=e[3],hh=a>>10,ww=c3>>10; s16 x,y,W,H,z,x0,x1,i,yy; u8 *g; u8 *r; u16 bank=c3>>4&15; s16 step=1;
   static u8 xs[72];
   if(!hh||!ww)return;
