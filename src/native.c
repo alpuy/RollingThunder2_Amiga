@@ -67,6 +67,7 @@ static u8 bandmap[2][BANDS];                                          /* map ban
 static u8 full[3],vmove,same0;
 /* The fixed layer stays while the back playfield moves up or down over it: then its lines cannot have colours of their
    own, and the whole back playfield uses one slot. backm: map band -> slot, 0 in this case. */
+static u8 front0;                                                        /* a new set of layers has left the front playfield as it was */
 static u8 flat,flatnew; static u16 backm=BANDS-1;
 #define SLOT(y) (((u16)(ypos[0]+(y))>>4)&(BANDS-1))                      /* slot of a screen line, front playfield */
 /* The plane can take the place of layer 0 (control room of stage 4): its tiles have the codes 2000-3fff, that the game does
@@ -249,10 +250,7 @@ static void damage_rows(u16 r,u16 n,u16 c,u16 w){                     /* n map r
 /* Only the visible window of each buffer is valid: columns that leave it are forgotten, and when the scroll position wraps
    around (512 pixels) the blitter moves the window to its other place. */
 static s16 at[3];
-#ifdef METER
-__attribute__((optimize("Os")))
-#endif
-static void window(u8 pf,u8 fresh){
+static __attribute__((noinline,optimize("Os"))) void window(u8 pf,u8 fresh){
   s16 p=(psx[pf]>>3)&~1,o=at[pf],c,e; u16 r,i; if(fresh){ u8 *q=&QST(pf,0,0); u16 z=ROWS*28; while(z--)*q++=0; pst_clear(pf); } at[pf]=p; if(fresh||p==o)return;
   if(p-o>32||o-p>32){ blit_wait(); u32 s=p>o?0:64,d=64-s; u16 k; for(k=0;k<2;k++){ u32 b=k?(pf==1?MIDM:FARM):(pf==2?FARP:pf?BACKP:CLEAN); if(k&&!(pf==1?masks:pf==2&&sky))break; copy_ring(b+s,b+d,24); }
     { u8 *q=&QST(pf,0,0); u16 z=ROWS*28; while(z--)*q++=0; }
@@ -553,8 +551,9 @@ static __attribute__((noinline)) void roz_conv(u16 code,u32 *d,u16 j,u16 j1,s16 
     while((k=tile_conv(ROZ+((u32)code<<6),t,d,SHA+((u32)code+0x2000)*8,k))<8)map_tile(q,code|0x2000,bank,t);
     if(cut>=j1)return; q=(q+1)&(BANDS-1); if(cut>j)j=cut; cut=99; }
 }
+#define PHASE(l) (((l)&15)>8?(l)&15:0)                                    /* a cell that lies in one band is the same anywhere in it */
 static u32 *roz_cell(u16 code,s16 y,u16 ver){                   /* a cell at screen line y, from the cache */
-  u16 l=ypos[0]+y,h=(code^l<<5)&(RZN-1); u32 t0=(u32)code<<16|(l&15)<<8|planebk|0x80;
+  u16 l=ypos[0]+y,h=(code^PHASE(l)<<5)&(RZN-1); u32 p=PHASE(l),t0=(u32)code<<16|p<<8|planebk|0x80;
   if(roz_blank[code])return (u32*)no_tile;
   if(rztag[h][0]!=t0||rztag[h][1]!=ver){ rztag[h][0]=t0; rztag[h][1]=ver; roz_conv(code,rzc[h],0,8,y); }
   return rzc[h];
@@ -592,7 +591,7 @@ static __attribute__((noinline)) void sheet_update(void){              /* nothin
   static u32 out[2]={0xfffefffe,0xfffefffe}; s16 w0=(rozu>>4)-1,w1=(rozu+287)>>4,w,cv; u8 wrap=((u16*)ROZCTL)[7]==0x4400; u16 i;
   if(!sheeton){ sheeton=1; for(i=0;i<32;i++){ shrow[i]=0xffff; for(w=0;w<64;w++)shop[i][w]=1; } for(i=NSM+SHSLOTS;i<NSM+NLG;i++)bobs[i].k1=0xffffffff; }
   for(cv=rozv>>3;cv<=(rozv+223)>>3;cv++){ u16 rr=cv&31,ver; s16 y=cv*8-rozv; u32 *k=shc[rr],*m=(u32*)(ROZRAM+(u32)(cv&255)*256); u8 *op=shop[rr],in=wrap||(cv>=0&&cv<256);
-    ver=(bandver[SLOT(y)]+bandver[SLOT(y+7)]*3)*16+(ypos[0]+y&15); if(shrow[rr]!=(u16)cv||shver[rr]!=ver){ shrow[rr]=cv; shver[rr]=ver; for(i=0;i<32;i++)k[i]=0xffffffff; }
+    ver=(bandver[SLOT(y)]+bandver[SLOT(y+7)]*3)*16+PHASE(ypos[0]+y); if(shrow[rr]!=(u16)cv||shver[rr]!=ver){ shrow[rr]=cv; shver[rr]=ver; for(i=0;i<32;i++)k[i]=0xffffffff; }
     for(w=w0&~1;w<=w1;w+=2){ if(in&&(u16)w<128){ s16 n=32-(w&31),e; if(n>w1+1-w)n=w1+2-w&~1; if(n>128-w)n=128-w; e=first_diff(m+w,k+(w&31),n); if(e>=n){ w+=n-2; continue; } w+=e&~1; } u16 p=w&31,c,n,last=0xffff; u32 *v=in&&(wrap||(w>=0&&w<128))?m+(w&127):out,*b[4],px[4][8]; u8 *d,z[4],o0,o1,was;      /* 4 cells at a time */
       if(v[0]==k[p]&&v[1]==k[p+1])continue;
       k[p]=v[0]; k[p+1]=v[1]; was=op[p]&op[p+1]; for(c=0;c<4;c++)z[c]=v==out?0:roz_class(((u16*)v)[c]);
@@ -903,25 +902,41 @@ static void sky_visible(void){                                        /* is the 
   if(row>=28){ if(seen>5){ sky=1; clean=0; } else if(++clean>20)sky=0; row=seen=0; }
 }
 static void clear_back(void){ u32 *p=(u32*)BACKP,n=RING*LINE/4; while(n--)*p++=0; }
+static __attribute__((noinline,optimize("Os"))) u8 in_order(u8 *rank,u8 used){
+  s16 last=9,k; u16 i; for(i=0;i<3;i++)for(k=npfl[i]-1;k>=0;k--){ u8 v=pfl[i][k]; if(!(used>>v&1))continue; if(rank[v]>last)return 0; last=rank[v]; } return 1; }
+/* A layer that begins to show joins one that moves with it: only its own cells are drawn. */
+static __attribute__((noinline,optimize("Os"))) u8 join_layer(u8 v,u8 *rank,u8 used,u32 *pos){
+  u16 i,r,c; s16 k,m; for(i=0;i<3;i++){ u8 n=npfl[i]; if(!n||n>3)continue; for(k=0;k<n;k++)if(pos[pfl[i][k]]!=pos[v])break; if(k<n)continue;
+    for(k=n;k>=0;k--){ for(m=n;m>k;m--)pfl[i][m]=pfl[i][m-1]; pfl[i][k]=v; npfl[i]=n+1; if(in_order(rank,used))goto in; for(m=k;m<n;m++)pfl[i][m]=pfl[i][m+1]; npfl[i]=n; } }
+  return 0;
+in: for(r=0;r<ROWS;r++){ u16 y=rowmap[i][r],*a,*q; if(y==255)continue; a=lmap[v]+y*64; q=SHADOW+SHROW(v,y); for(c=64;c;c--){ u16 t=*a++; *q++=CLS[t]?~t:t; } }
+  return 1;
+}
 static __attribute__((noinline,optimize("Os"))) u8 native_setup(void){                                         /* can this frame be shown natively? */
-  u8 ord[4]={0,1,2,3}; static u8 lord[4]; static u8 lused; u16 i; s16 k; u8 n=0,l[3][4],c[3]={0,0,0}; u8 *g=PALRAM+0xb001;
+  u8 ord[4]={0,1,2,3}; u16 i; s16 k; u8 n=0,used,l[3][4],c[3]={0,0,0}; u8 *g=PALRAM+0xb001;
   if((TCTL[20]&15)!=1||(TCTL[21]&15)!=7)return 0;                      /* one layer fixed behind, the text in front, four between */
   for(i=0;i<4;i++){ u16 v=TCTL[16+i]&15; if(v<2||v>6)return 0; for(k=i;k&&(TCTL[16+ord[k-1]]&7)>v;k--)ord[k]=ord[k-1]; ord[k]=i; }
   if((g[0]<<8|g[2])!=0x4a||(g[4]<<8|g[6])!=0x16a||(g[7]<<8|g[9])!=0x21||(g[11]<<8|g[13])!=0x101)return 0;
   { u8 cpu=roz_needs_cpu(),b=0; for(i=0;i<6;i++)b|=1<<(TCTL[24+i]&7); planebk=255; if(cpu)return 0;
     if(planelay|roz_native){ static u16 was; u16 k; for(i=0;b>>i&1;i++); planebk=0x10|i; k=GFXCTL&0xf00|planebk; if(k!=was||nframe<2){ was=k; for(k=0;k<BANDS*2;k++)fill8(TB(0,k)+(i<<8),0,32); } } }
-  { static const u8 adj[4]={4,2,1,0}; u32 pos[4]; u8 keep=native==2,g,used=0;
+  { static const u8 adj[4]={4,2,1,0}; u32 pos[4]; u8 keep=native==2,g; used=0;
     for(k=0;k<4;k++){ lmap[k]=VRAM+((u32)k<<12); lbank[k]=TCTL[24+k]&7; lx[k]=TCTL[k*4+1]+44+adj[k]&511; ly[k]=TCTL[k*4+3]+24&511; }
     if(planelay){ lmap[0]=PMAP; lbank[0]=planebk&7; plane_map(); } else was=0;
     for(k=0;k<4;k++){ u16 x=lx[k],y=ly[k]; if(layer_used(k))used|=1<<k; pos[k]=(u32)y<<16|x; }
-    if(used!=lused)keep=0; for(k=0;k<4;k++) if(ord[k]!=lord[k]){ lord[k]=ord[k]; keep=0; }
-    if(keep) for(i=0;i<3;i++) for(k=1;k<npfl[i];k++) if(pos[pfl[i][k]]!=pos[pfl[i][0]])keep=0;     /* keep the current split while it holds */
+    { u8 in=0,rank[4]; for(k=0;k<4;k++)rank[ord[k]]=k;                /* only the layers that show count: moving one means drawing everything again */
+      for(i=0;i<3;i++)for(k=0;k<npfl[i];k++)in|=1<<pfl[i][k];
+      if(keep) for(g=0;g<4;g++) if((used&~in)>>g&1){ in|=1<<g; keep=join_layer(g,rank,used,pos); if(!keep)break; }
+      if(!in_order(rank,used))keep=0; }
+    if(keep) for(i=0;i<3;i++){ s16 m=0; u32 at0=0; u8 got=0;            /* keep the current split while it holds; an empty layer that goes its own way just leaves it */
+      for(k=0;k<npfl[i];k++) if(!k||(!got&&used>>pfl[i][k]&1)){ at0=pos[pfl[i][k]]; got=used>>pfl[i][k]&1; }
+      for(k=0;k<npfl[i];k++){ u8 v=pfl[i][k]; if(pos[v]==at0)pfl[i][m++]=v; else if(used>>v&1){ keep=0; pfl[i][m++]=v; } }
+      npfl[i]=m; }
     if(keep) for(i=0;i<3;i++){ c[i]=npfl[i]; for(k=0;k<c[i];k++)l[i][k]=pfl[i][c[i]-1-k]; }
     else { s16 j; for(j=3;j>=0;j--) if(used>>(k=ord[j])&1){ if(n&&(n==3||pos[k]==pos[l[n-1][0]])&&(j||n>1)) l[n-1][c[n-1]++]=k; else { l[n][0]=k; c[n]=1; n++; } } }
-    lused=used; for(g=0;g<3;g++){ s16 x=c[g]?pos[l[g][0]]&511:64; psx[g]=x<64?x+512:x; } }
+    for(g=0;g<3;g++){ s16 x=c[g]?pos[l[g][0]]&511:64; psx[g]=x<64?x+512:x; } }
   sky_visible();
-  { static u8 osky; u8 same=osky==sky; osky=sky; for(i=0;i<3;i++){ if(npfl[i]!=c[i])same=0; npfl[i]=c[i]; for(k=0;k<c[i];k++){ u8 v=l[i][c[i]-1-k]; if(pfl[i][k]!=v)same=0; pfl[i][k]=v; } }
-    { static u16 bk,goal[3]; static u8 still[3]; u16 b2=planelay<<3; for(i=0;i<4;i++)b2=b2<<4^lbank[i]; masks=c[2]||sky; if(b2!=bk){bk=b2;same=0;}
+  { static u8 osky; u8 same=osky==sky; osky=sky; front0=1; for(i=0;i<3;i++){ u8 eq=npfl[i]==c[i]; npfl[i]=c[i]; for(k=0;k<c[i];k++){ u8 v=l[i][c[i]-1-k]; if(pfl[i][k]!=v)eq=0; pfl[i][k]=v; } if(!eq){ same=0; if(!i)front0=0; } }
+    { static u8 bk[4]; static u16 goal[3]; static u8 still[3]; for(i=0;i<4;i++){ u8 v=lbank[i]|(i?0:planelay<<3); if(v!=bk[i]&&used>>i&1){ same=0; front0=0; } bk[i]=v; } masks=c[2]||sky;
       for(i=0;i<3;i++){ u16 m=c[i]?ly[pfl[i][0]]:0; if(m!=goal[i]){ goal[i]=m; still[i]=0; } else if(still[i]<255)still[i]++; }
       { u8 f=sky&&(flat||goal[1]!=24); if(f!=flat){ flat=f; flatnew=1; same=0; backm=f?0:BANDS-1; for(i=0;i<BANDS;i++)bandmap[1][i]=255; } }
       vmove=still[0]<6; ypos[0]=goal[0];
@@ -930,7 +945,7 @@ static __attribute__((noinline,optimize("Os"))) u8 native_setup(void){          
       if(c[2]){ s16 d=(goal[2]-ypos[1])&511,e; if(d>255)d-=512; e=d-fardy;                                                /* and they share these colours */
         if(e&&(native!=2||!same||e>8||e<-8||(still[1]>10&&still[2]>10))){ fardy=d; full[2]=1; } } else fardy=0;
       ypos[2]=(ypos[1]+fardy)&511; for(i=0;i<3;i++)fine[i]=ypos[i]&7; }
-    same0=same; if(!same)newset=1; if(!same&&native==2){ idle_flip(); blit_wait(); if(sky)sky_poison(); if(!c[1])clear_back(); if(!c[0])dmgfull[0]=dmgfull[1]=dmgfull[2]=1; poison(0); poison(1); poison(2); } }
+    same0=same; if(!same)newset=1; if(!same&&native==2){ idle_flip(); blit_wait(); if(sky)sky_poison(); if(!c[1])clear_back(); if(!front0){ if(!c[0])dmgfull[0]=dmgfull[1]=dmgfull[2]=1; poison(0); } poison(1); poison(2); } }
   return 1;
 }
 static __attribute__((noinline,optimize("Os"))) void native_enter(void){ was=0;
@@ -948,7 +963,7 @@ static __attribute__((noinline,optimize("Os"))) void native_enter(void){ was=0;
   for(i=0;i<28*36;i++)hudshadow[i]=0xffff; for(i=0;i<NHUD;i++){ strips[i].key=0; strips[i].used=nframe-1000; }
   CUSTL(0x44)=0xffffffff; CUST(0x9c)=0x0040; CUST(0x9a)=0x8040;
   dmgfull[0]=dmgfull[1]=dmgfull[2]=1; ndmg[0]=ndmg[1]=ndmg[2]=0;
-  poison(0); poison(1); poison(2); sky_poison(); newset=1; native=2;
+  poison(0); poison(1); poison(2); sky_poison(); newset=1; front0=0; native=2;
 }
 static __attribute__((noinline,optimize("Os"))) void native_leave(void){ u8 *q=(u8*)chg; u16 k=sizeof chg; idle_flip(); blit_wait(); show=disp=0; CUST(0x9a)=0x0040; CUST(0x96)=0x0020; make_copper(); COPPER[5]=0x0201; CUSTL(0x80)=(u32)COPPER; CUST(0x88)=0; while(k--)*q++=1; { u32 *p=(u32*)F(0x9a8000),n=0x28000/4; while(n--)*p++=0; p=(u32*)SCR(0); n=2*0x12000/4; while(n--)*p++=0; } flush_colors(); make_copper(); set_screen(0); native=0; }
 static void render_native(u8 b){
@@ -958,7 +973,7 @@ static void render_native(u8 b){
   dbg[0]=dbg[1]=dbg[2]=0; dbg[3]=full[0]<<12|full[1]<<8|same0<<4|(ypos[0]&15);
 #endif
   collect(); pack(); see(); recolour(new_bands());
-  window(1,newset); window(0,newset); window(2,newset); newset=0; blit_wait(); if(sheet)sheet_update(); update_cells(1);
+  window(1,newset); window(0,newset&&!front0); window(2,newset); newset=0; blit_wait(); if(sheet)sheet_update(); update_cells(1);
   update_cells(2); merge_back(b);
 #ifdef CHECK
   check(b);

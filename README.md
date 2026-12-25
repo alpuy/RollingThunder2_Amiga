@@ -79,6 +79,10 @@ en los 4 canales de Paula leyendo las muestras de fast RAM. Los efectos quitan u
 - Las 8 fases arrancan, se dibujan con el motor nativo y terminan: en el banco se ha visto el final de cada una, el paso a la
   siguiente, los jefes y el final del juego con los créditos. Es con ayudas (vida infinita, arranque cerca de la salida; en la 7 y
   en parte de las otras, sin enemigos vivos): nadie ha jugado una partida entera de principio a fin.
+- Parones: una capa del mapa que se vacía, reaparece junto a otra o cambia de orden sin verse ya no obliga a dibujar la pantalla entera.
+  Quedan algunos de medio segundo al reaparecer tras perder una vida y cuando entra el fondo fijo de la fase 4 (68020 a 14 MHz).
+- Probado y descartado porque no ganaba nada: limitar las casillas animadas por imagen (el trabajo solo se aplaza) y conservar los
+  colores de los personajes al elegirlos de nuevo. Las posturas nuevas son un 5 % del tiempo de las imágenes lentas.
 - Velocidad en FS-UAE con fast RAM, 9 lecturas por fase andando y disparando. "Dibujados" son los cuadros que se ven por segundo
   (la pantalla va a 50, el arcade a 60); la lógica va aparte, porque el motor se salta dibujos para no frenar el juego:
 
