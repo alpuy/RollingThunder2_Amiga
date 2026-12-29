@@ -118,8 +118,14 @@ static inline void count(u16 p,u16 w){ if(!hist[p]){ if(npl>=1024)return; plist[
 typedef struct { u32 rgb,d,err; u16 w,c; } Pen;
 extern u32 pick(Pen *p,u32 n,u32 rgb,u32 *sq,u32 k),pickerr; extern void fill8(u32 *d,u32 v,u32 n);
 /* The game loads other colours in the same place (after losing a life): what the pens were given may be no good any more. */
+/* The pens of the plane use the number of a bank that no layer has. Once it is out of sight that number means nothing (or
+   another bank): the colours chosen from it, which the map may share, stay as they were. */
+#define GONE 0xffff
+static __attribute__((noinline,optimize("Os"))) void plane_gone(u8 bk){
+  u16 q,i; for(q=0;q<=QPL;q++){ Quant *z=Q+q; for(i=1;i<=z->n;i++) if(z->rep[i]>>8==bk){ z->rep[i]=GONE; if(q<BANDS)bandver[q]=++bvgen; } }
+}
 static __attribute__((noinline,optimize("Os"))) void stale(u16 q){
-  Quant *z=Q+q; u16 i,w=z->runs<3?4:12; for(i=1;i<=z->n;i++){ u32 c=target_rgb(z->rep[i]); if(c==z->rgb[i])continue; if(dist(c,z->rgb[i])>3000){ z->flag=1; if(z->cool>w)z->cool=w; } z->rgb[i]=c; }
+  Quant *z=Q+q; u16 i,w=z->runs<3?4:12; for(i=1;i<=z->n;i++){ u32 c; if(z->rep[i]==GONE)continue; c=target_rgb(z->rep[i]); if(c==z->rgb[i])continue; if(dist(c,z->rgb[i])>3000){ z->flag=1; if(z->cool>w)z->cool=w; } z->rgb[i]=c; }
 }
 static u8 getmap(u16 q,u16 p){ u32 v; if(q==QHW)v=HWT[p]; else if(p&0x1000)v=TB(q>=BANDS,q>=BANDS?q-BANDS:q)[p&0x7ff]; else return BOBT(q)[p];
   return (v>>24&1)|(v>>15&2)|(v>>6&4)|(v&1)<<3; }
@@ -862,7 +868,7 @@ static __attribute__((noinline,optimize("Os"))) u16 textpens(u16 q){            
 }
 static __attribute__((noinline,optimize("Os"))) void native_palette(void){           /* new colours of the slots -> register values */
   u16 q,i; for(q=0;q<=QHW;q++) if(palchg[q]||flashp||oflash){ u16 *h=palw[q][0],*l=palw[q][1],keep=flashp&&q<BANDS?textpens(q):0; Quant *z=Q+q; u8 ch=0; palchg[q]=0;
-    for(i=1;i<=z->n;i++,h++,l++){ u32 c=rgb_at(realpen(z->rep[i])); u16 a,d; if(flashp&&!(keep>>i&1))c=MIX(c); a=HI(c); d=LO(c); if(a!=*h||d!=*l){ *h=a; *l=d; ch=1; } } palver[q]+=ch; }
+    for(i=1;i<=z->n;i++,h++,l++){ u32 c=z->rep[i]==GONE?z->rgb[i]:rgb_at(realpen(z->rep[i])); u16 a,d; if(flashp&&!(keep>>i&1))c=MIX(c); a=HI(c); d=LO(c); if(a!=*h||d!=*l){ *h=a; *l=d; ch=1; } } palver[q]+=ch; }
 }
 static __attribute__((noinline)) void show_copper(u8 b){              /* the list for this picture: made again when the lines change */
   static u32 key[3],bgs[3][BANDS]; static u8 seen[3]; u32 k=(u32)ypos[0]<<16|(u16)hz60<<12|ypos[1]<<2|flat<<1|bgused; u16 i,h,q; u8 same=seen[b]&&key[b]==k&&nframe>3;
@@ -936,7 +942,8 @@ static __attribute__((noinline,optimize("Os"))) u8 native_setup(void){          
   for(i=0;i<4;i++){ u16 v=TCTL[16+i]&15; if(v<2||v>6)return 0; for(k=i;k&&(TCTL[16+ord[k-1]]&7)>v;k--)ord[k]=ord[k-1]; ord[k]=i; }
   if((g[0]<<8|g[2])!=0x4a||(g[4]<<8|g[6])!=0x16a||(g[7]<<8|g[9])!=0x21||(g[11]<<8|g[13])!=0x101)return 0;
   { u8 cpu=roz_needs_cpu(),b=0; for(i=0;i<6;i++)b|=1<<(TCTL[24+i]&7); planebk=255; if(cpu)return 0;
-    if(planelay|roz_native){ static u16 was; u16 k; for(i=0;b>>i&1;i++); planebk=0x10|i; k=GFXCTL&0xf00|planebk; if(k!=was||nframe<2){ was=k; for(k=0;k<BANDS*2;k++)fill8(TB(0,k)+(i<<8),0,32); } } }
+    static u8 had=255; static u16 was; if(planelay|roz_native){ u16 k; for(i=0;b>>i&1;i++); planebk=0x10|i; k=GFXCTL&0xf00|planebk; if(k!=was||nframe<2){ was=k; for(k=0;k<BANDS*2;k++)fill8(TB(0,k)+(i<<8),0,32); } }
+    if(planebk!=had){ if(had!=255)plane_gone(had); if(planebk==255)was=0; had=planebk; } }
   { static const u8 adj[4]={4,2,1,0}; u32 pos[4]; u8 keep=native==2,g; used=0;
     for(k=0;k<4;k++){ lmap[k]=VRAM+((u32)k<<12); lbank[k]=TCTL[24+k]&7; lx[k]=TCTL[k*4+1]+44+adj[k]&511; ly[k]=TCTL[k*4+3]+24&511; }
     if(planelay){ lmap[0]=PMAP; lbank[0]=planebk&7; plane_map(); } else was=0;

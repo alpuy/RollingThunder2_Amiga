@@ -4,8 +4,9 @@ Port que ejecuta el código 68000 original del arcade y sustituye vídeo, contro
 No incluye la ROM del juego ni el Kickstart: hay que aportarlos.
 
 **Requisitos:** A1200 (AGA) con 2 MB de chip y 8 MB de fast seguidos, en cualquier dirección (Zorro II, Zorro III o tarjeta
-aceleradora), Kickstart 3.x. De esos 8 MB, 6,75 tienen que estar libres. CPU 68020 o 68030; no hace falta MMU ni se usa. 68040 sin probar;
-68060 no (el juego usa `movep`).
+aceleradora), Kickstart 3.x. De esos 8 MB, 6,75 tienen que estar libres. CPU 68020 o 68030; no hace falta MMU ni se usa. 68040: funciona en
+FS-UAE, también a toda velocidad con JIT; en una PiStorm32 real arranca, pero con fallos gráficos aún sin explicar. 68060 no: se
+para al arrancar, porque el juego usa `movep`.
 
 ## Compilar
 
